@@ -1,8 +1,8 @@
 # binaries / build output
-peermoor
-peermoor.exe
-worldd
-worldd.exe
+/peermoor
+/peermoor.exe
+/worldd
+/worldd.exe
 *~
 
 # runtime data
