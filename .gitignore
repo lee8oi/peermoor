@@ -1,0 +1,20 @@
+# binaries / build output
+peermoor
+peermoor.exe
+worldd
+worldd.exe
+*~
+
+# runtime data
+data/
+
+# session-kit (local, untracked — matches soshell convention)
+sessions/
+*.pre-protocol*
+AGENTS.md
+.lumo/
+.mimocode
+
+# local hooks / sim harnesses
+hooks/
+.sim/
