@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Peermoor</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div class="app">
+    <header class="header">
+      <span class="world">Peermoor</span>
+      <span class="room-title" id="room-title">The lattice</span>
+      <button type="button" class="feed-toggle" id="feed-toggle"
+              aria-expanded="false" aria-controls="feed">feed</button>
+    </header>
+
+    <div class="status" id="status">
+      <span class="status-text" id="status-text">Connecting…</span>
+      <button type="button" class="retry" id="retry" hidden>Retry</button>
+    </div>
+
+    <main class="transcript" id="transcript" aria-live="polite"></main>
+
+    <div class="chips" id="chips" role="group" aria-label="affordances"></div>
+
+    <form class="composer" id="composer" autocomplete="off">
+      <span class="prompt-mark" aria-hidden="true">&gt;</span>
+      <input class="input" id="input" name="line" type="text"
+             autocomplete="off" autocapitalize="off" spellcheck="false"
+             aria-label="command" placeholder="what do you do?">
+      <button type="submit" class="send">go</button>
+    </form>
+  </div>
+
+  <div class="login-card" id="login-card">
+    <h1 class="login-title">Peermoor</h1>
+    <p class="login-note">the lattice is open</p>
+    <form id="login-form" autocomplete="on">
+      <label class="login-label" for="login-name">name</label>
+      <input class="login-field" id="login-name" name="name" type="text"
+             autocomplete="username" required>
+      <label class="login-label" for="login-password">password</label>
+      <input class="login-field" id="login-password" name="password" type="password"
+             autocomplete="current-password">
+      <button class="login-submit" type="submit">enter</button>
+    </form>
+    <button class="guest" id="guest" type="button">continue as guest</button>
+  </div>
+
+  <aside class="feed" id="feed" hidden aria-label="feed">
+    <div class="feed-head">
+      <span class="feed-title">feed</span>
+      <button type="button" class="feed-close" id="feed-close" aria-label="close feed">✕</button>
+    </div>
+    <ol class="feed-list" id="feed-list"></ol>
+    <p class="feed-empty" id="feed-empty">Nothing has happened here yet.</p>
+  </aside>
+  <div class="backdrop" id="backdrop" hidden></div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
