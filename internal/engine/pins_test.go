@@ -1,0 +1,176 @@
+package engine
+
+// §4.13 wording and rule pins (master-design §4.13): each sentence of
+// the pin list gets a test asserting the exact text or rule. The
+// handler-refusal behaviour itself is exercised in handlers_test.go;
+// these tests lock the literals against drift.
+
+import (
+	"regexp"
+	"testing"
+
+	"github.com/lee8oi/peermoor/internal/content"
+	"github.com/lee8oi/peermoor/internal/store"
+)
+
+// The five handler refusal texts and the empty list line, exactly as
+// §4.13 pins them.
+func TestSection413RefusalTexts(t *testing.T) {
+	pins := []struct{ got, want string }{
+		{refusalSafeRoom, "You can't start a fight here."},
+		{refusalNotFighting, "You're not in a fight."},
+		{refusalCarrying, "You already carry that."},
+		{refusalNotCarrying, "You're not carrying that."},
+		{refusalBrokerAbsent, "The broker is not here."},
+		{noBuysLine, "The broker buys nothing."},
+	}
+	for _, p := range pins {
+		if p.got != p.want {
+			t.Errorf("text = %q, want %q", p.got, p.want)
+		}
+	}
+}
+
+// `list` is one line, itemtypes with value > 0 in content order,
+// `The broker buys: <name> (<n> marks), … .`; with nothing worth
+// marks, `The broker buys nothing.`
+func TestSection413ListOutput(t *testing.T) {
+	e := newTestEngine(61)
+	sink := NewSink(8)
+	e.Subscribe("ch_aaa", sink)
+	defer func() {
+		e.Unsubscribe(sink)
+		sink.Close()
+	}()
+
+	// Content order matters: brass before copper regardless of value;
+	// the value-0 itemtypes never appear.
+	e.world.Itemtypes = []content.Itemtype{
+		{ID: "free-flyer", Name: "a free flyer", Description: "d", Value: 0},
+		{ID: "brass-token", Name: "a brass token", Description: "d", Value: 5},
+		{ID: "copper-slug", Name: "a copper slug", Description: "d", Value: 2},
+		{ID: "dud", Name: "a dud", Description: "d", Value: 0},
+	}
+
+	runLine(t, e, sink, "list")
+	if got := <-sink.C(); len(got.Lines) != 1 ||
+		got.Lines[0] != "The broker buys: a brass token (5 marks), a copper slug (2 marks)." {
+		t.Errorf("list = %+v, want one line, value>0 only, content order", got)
+	}
+
+	// Nothing worth marks: the pinned empty line.
+	e.world.Itemtypes = []content.Itemtype{
+		{ID: "dud", Name: "a dud", Description: "d", Value: 0},
+	}
+	runLine(t, e, sink, "list")
+	if got := <-sink.C(); len(got.Lines) != 1 || got.Lines[0] != "The broker buys nothing." {
+		t.Errorf("list of value-0 wares = %+v, want %q", got, "The broker buys nothing.")
+	}
+}
+
+// Broker presence = the room's kind is `exchange` — the kind, not the
+// slug: a second exchange-kind room under another slug trades too.
+func TestSection413BrokerPresenceIsRoomKind(t *testing.T) {
+	e := newTestEngine(62)
+	sink := NewSink(8)
+	e.Subscribe("ch_aaa", sink)
+	defer func() {
+		e.Unsubscribe(sink)
+		sink.Close()
+	}()
+
+	for _, r := range e.world.Rooms {
+		want := r.Kind == content.KindExchange
+		if got := e.brokerHere(r.ID); got != want {
+			t.Errorf("brokerHere(%q) = %v, want %v (kind %q)", r.ID, got, want, r.Kind)
+		}
+	}
+
+	e.world.Rooms = append(e.world.Rooms, content.Room{
+		ID: "bazaar", Name: "The Bazaar", Kind: content.KindExchange, Description: "d",
+	})
+	if !e.brokerHere("bazaar") {
+		t.Fatal("brokerHere(bazaar) = false, want true: presence keys on room kind, not the slug")
+	}
+	e.st.Characters["ch_aaa"].Room = "bazaar"
+	runLine(t, e, sink, "list")
+	if got := <-sink.C(); got.Refusal != "" || len(got.Lines) != 1 {
+		t.Errorf("list in a second exchange-kind room = %+v, want the buys line", got)
+	}
+}
+
+// Notice ids are n_<16 hex> (crypto/rand), §4.13 "Ids".
+func TestSection413NoticeIDShape(t *testing.T) {
+	e := newTestEngine(63)
+	sink := NewSink(8)
+	e.Subscribe("ch_aaa", sink)
+	defer func() {
+		e.Unsubscribe(sink)
+		sink.Close()
+	}()
+
+	before := len(e.st.Notices)
+	runLine(t, e, sink, "notice pinned at six")
+	firstEvent(t, sink) // notice.posted
+	if len(e.st.Notices) != before+1 {
+		t.Fatalf("notices = %d, want %d", len(e.st.Notices), before+1)
+	}
+	id := e.st.Notices[len(e.st.Notices)-1].ID
+	if !regexp.MustCompile(`^n_[0-9a-f]{16}$`).MatchString(id) {
+		t.Errorf("notice id = %q, want n_<16 hex>", id)
+	}
+}
+
+// §3.3 / §4.13 item argument example: `get brass` resolves the brass
+// token (slug prefix), while `get brass token` matches neither the
+// display name ("a brass token" — not a prefix) nor the slug
+// ("brass-token" ≠ "brass token") and refuses.
+func TestSection413GetBrassExample(t *testing.T) {
+	e := newTestEngine(64)
+	sink := NewSink(8)
+	e.Subscribe("ch_aaa", sink)
+	defer func() {
+		e.Unsubscribe(sink)
+		sink.Close()
+	}()
+
+	e.st.Items[0].Holder = ""
+	e.st.Items[0].Room = "exchange"
+
+	runLine(t, e, sink, "get brass") // the §3.3 example
+	if it := e.st.Items[0]; it.Holder != "ch_aaa" {
+		t.Fatalf("item after `get brass` = %+v, want held by ch_aaa", it)
+	}
+	firstEvent(t, sink) // item.acquired
+
+	runLine(t, e, sink, "get brass token") // not a prefix — refuses
+	if got := <-sink.C(); got.Refusal != "You see no such thing." {
+		t.Errorf("`get brass token` = %+v, want %q", got, "You see no such thing.")
+	}
+	if it := e.st.Items[0]; it.Holder != "ch_aaa" {
+		t.Errorf("item after refusal = %+v, want untouched", it)
+	}
+}
+
+// §5.5 amended §4.13: renderView.Characters excludes the dead and
+// sorts by display name (state carries no arrival order).
+func TestSection413RenderViewNameOrderExcludesDead(t *testing.T) {
+	st := testState()
+	// Out-of-order arrival plus a dead character whose name would sort
+	// first — neither may shape the listing.
+	st.Characters["ch_zzz"] = &store.Character{ID: "ch_zzz", Name: "zoe", Room: "exchange"}
+	st.Characters["ch_bbb"] = &store.Character{ID: "ch_bbb", Name: "bob", Room: "exchange"}
+	st.Characters["ch_ded"] = &store.Character{ID: "ch_ded", Name: "aardvark", Room: "exchange", Dead: true}
+
+	view := RenderView(BuildSnapshot(st, testWorld()))
+	got := view.Characters("exchange")
+	want := []string{"a road-tramp", "alice", "bob", "the broker", "victim", "zoe"}
+	if len(got) != len(want) {
+		t.Fatalf("characters = %+v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i].Name != want[i] {
+			t.Errorf("character[%d] = %q, want %q", i, got[i].Name, want[i])
+		}
+	}
+}

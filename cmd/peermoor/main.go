@@ -1,0 +1,150 @@
+// Command peermoor is the Peermoor entry point. Two subcommands:
+// validate <dir> — the builder check of design master-design.md §7.6;
+// and serve — the slice server: content + state load, engine, both
+// listeners, SIGTERM drain (§4.5).
+package main
+
+import (
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/lee8oi/peermoor/internal/content"
+	"github.com/lee8oi/peermoor/internal/engine"
+	"github.com/lee8oi/peermoor/internal/event"
+	"github.com/lee8oi/peermoor/internal/store"
+	"github.com/lee8oi/peermoor/internal/transport"
+)
+
+const usage = "usage: peermoor validate <dir>\n" +
+	"       peermoor serve [-data dir] [-content dir] [-http addr] [-text addr]\n"
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+// run drives one invocation and returns the process exit code:
+// 0 = success (valid world / clean shutdown), 1 = invalid content or
+// runtime failure, 2 = usage error. It is the seam main_test.go
+// exercises.
+func run(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		return usageError(stderr)
+	}
+	switch args[0] {
+	case "validate":
+		if len(args) != 2 {
+			return usageError(stderr)
+		}
+		return validate(args[1], stdout, stderr)
+	case "serve":
+		return serve(args[1:], stdout, stderr)
+	default:
+		return usageError(stderr)
+	}
+}
+
+func usageError(stderr io.Writer) int {
+	fmt.Fprint(stderr, usage)
+	return 2
+}
+
+// validate loads (and thereby validates, §7.5) the content dir. Every
+// validation error travels one per line on stderr; a valid world
+// confirms on stdout.
+func validate(dir string, stdout, stderr io.Writer) int {
+	if _, err := content.Load(dir); err != nil {
+		printErr(stderr, err.Error())
+		return 1
+	}
+	fmt.Fprintf(stdout, "valid: %s\n", dir)
+	return 0
+}
+
+// serve parses the serve flags and runs the server until SIGTERM.
+func serve(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("peermoor serve", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.Usage = func() { fmt.Fprint(stderr, usage) }
+	dataDir := fs.String("data", "data", "state directory (§4.2)")
+	contentDir := fs.String("content", "content", "content directory (§7.1)")
+	httpAddr := fs.String("http", "127.0.0.1:8080", "HTTP/WebSocket listen address (§6.1)")
+	textAddr := fs.String("text", "127.0.0.1:4000", "plain-text listen address (§5.1)")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if fs.NArg() != 0 {
+		return usageError(stderr)
+	}
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGTERM)
+	defer signal.Stop(stop)
+	return serveRun(*contentDir, *dataDir, *httpAddr, *textAddr, stdout, stderr, stop)
+}
+
+// serveRun is the serve body with an injectable stop signal (the
+// test seam): load content and state, start the engine and both
+// listeners, wait for stop, then drain — stop accepting →
+// engine.Shutdown(hard) → exit (§4.5).
+func serveRun(contentDir, dataDir, httpAddr, textAddr string, stdout, stderr io.Writer, stop <-chan os.Signal) int {
+	world, err := content.Load(contentDir)
+	if err != nil {
+		printErr(stderr, err.Error())
+		return 1
+	}
+	data := store.New(dataDir)
+	if err := data.Load(world); err != nil {
+		printErr(stderr, err.Error())
+		return 1
+	}
+	st := data.State()
+	eng := engine.New(st, world, event.NewWithNext(st.NextSeq), data, uint64(time.Now().UnixNano()))
+	go eng.Run()
+
+	srv := transport.New(data, eng)
+	srv.TokenPersist = data // resume tokens persist for accounts (§4.4)
+
+	httpLn, err := net.Listen("tcp", httpAddr)
+	if err != nil {
+		printErr(stderr, err.Error())
+		return 1
+	}
+	textLn, err := net.Listen("tcp", textAddr)
+	if err != nil {
+		_ = httpLn.Close()
+		printErr(stderr, err.Error())
+		return 1
+	}
+	fmt.Fprintf(stdout, "http listening on %s\n", httpLn.Addr())
+	fmt.Fprintf(stdout, "text listening on %s\n", textLn.Addr())
+
+	httpSrv := &http.Server{Handler: srv.Handler()}
+	go func() { _ = httpSrv.Serve(httpLn) }()
+	go func() { _ = srv.Serve(textLn) }()
+
+	<-stop
+
+	// Stop accepting, then the engine finishes its tick, saves and
+	// closes every sink (§4.5): sessions end on their own.
+	_ = httpSrv.Close()
+	_ = textLn.Close()
+	if err := eng.Shutdown(engine.DefaultShutdownHard); err != nil {
+		printErr(stderr, err.Error())
+		return 1
+	}
+	return 0
+}
+
+// printErr writes a (possibly multi-line) error one line per line.
+func printErr(stderr io.Writer, msg string) {
+	for _, line := range strings.Split(msg, "\n") {
+		fmt.Fprintln(stderr, line)
+	}
+}
