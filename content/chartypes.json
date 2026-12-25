@@ -1,0 +1,34 @@
+[
+  {
+    "id": "factor",
+    "name": "the broker",
+    "description": "The Exchange's broker. Buys brass tags. Does not fight.",
+    "damage": 0,
+    "xp": 0,
+    "room": "exchange",
+    "aggressive": false
+  },
+  {
+    "id": "road-tramp",
+    "name": "a bogon",
+    "description": "An unallocated drifter that should not be on the table. Found at the end of the Stub.",
+    "hp": 10,
+    "damage": 2,
+    "xp": 6,
+    "room": "spur",
+    "respawn": 60,
+    "aggressive": true
+  },
+  {
+    "id": "toll-taker",
+    "name": "a line-tapper",
+    "description": "A line-tapper holding the Cut. Drops a brass tag.",
+    "hp": 16,
+    "damage": 4,
+    "xp": 14,
+    "room": "cut",
+    "respawn": 60,
+    "drops": ["brass-token"],
+    "aggressive": true
+  }
+]
