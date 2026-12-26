@@ -4,5 +4,11 @@
     "name": "a brass tag",
     "description": "A brass tag from the Cut. The broker buys it.",
     "value": 5
+  },
+  {
+    "id": "prefix",
+    "name": "a prefix",
+    "description": "A prefix from the Leak. The broker buys it.",
+    "value": 8
   }
 ]

@@ -26,11 +26,12 @@
     "id": "backbone",
     "name": "The Trunk",
     "kind": "route",
-    "description": "You stand at the splice where the three runs are joined. A conduit follows the pole route past slack coils and a repeater hut. The Gate lies south. The Stub lies west. The Local Loop lies east.",
+    "description": "You stand at the splice where the three runs are joined. A conduit follows the pole route past slack coils and a repeater hut. The Gate lies south. The Stub lies west. The Local Loop lies east. The Routing Table lies north.",
     "exits": [
       { "direction": "south", "target": "gate", "state": "announced" },
       { "direction": "west", "target": "spur", "state": "announced" },
-      { "direction": "east", "target": "loop", "state": "announced" }
+      { "direction": "east", "target": "loop", "state": "announced" },
+      { "direction": "north", "target": "routing-table", "state": "announced" }
     ]
   },
   {
@@ -69,6 +70,45 @@
     "description": "You stand in the cut where the cable was broken. The severed ends are taped off. The Local Loop lies west.",
     "exits": [
       { "direction": "west", "target": "loop", "state": "announced" }
+    ]
+  },
+  {
+    "id": "routing-table",
+    "name": "The Routing Table",
+    "kind": "route",
+    "description": "You stand at the routing table, a wide board where the routes are kept in order. The Trunk lies south. The Next Hop lies north. The Leak lies west.",
+    "exits": [
+      { "direction": "south", "target": "backbone", "state": "announced" },
+      { "direction": "north", "target": "next-hop", "state": "announced" },
+      { "direction": "west", "target": "leak", "state": "announced" }
+    ]
+  },
+  {
+    "id": "next-hop",
+    "name": "The Next Hop",
+    "kind": "route",
+    "description": "You stand at the next hop, a bare junction where the path picks up its next leg. The Routing Table lies south. The Blackhole lies north.",
+    "exits": [
+      { "direction": "south", "target": "routing-table", "state": "announced" },
+      { "direction": "north", "target": "blackhole", "state": "announced" }
+    ]
+  },
+  {
+    "id": "leak",
+    "name": "The Leak",
+    "kind": "wild",
+    "description": "You stand in the leak, where a route has escaped its scope. The Routing Table lies east.",
+    "exits": [
+      { "direction": "east", "target": "routing-table", "state": "announced" }
+    ]
+  },
+  {
+    "id": "blackhole",
+    "name": "The Blackhole",
+    "kind": "wild",
+    "description": "You stand at the blackhole, where traffic goes in and nothing comes out. The Next Hop lies south.",
+    "exits": [
+      { "direction": "south", "target": "next-hop", "state": "announced" }
     ]
   }
 ]

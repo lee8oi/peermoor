@@ -1,12 +1,14 @@
 package main
 
-// §8 Phase 4 — the slice acceptance run (task 034): one scripted
-// pass over a fresh server on each transport — register, walk the
-// slice (exchange → gate → backbone → spur → loop → cut), fight both
-// charts, gain XP, sell the brass tag at the broker, read the
-// looking glass — then SIGTERM and check state.json is consistent.
-// A refusal fails the run unless the design intends it (the safe-room
-// attack refusal).
+// §8 Phase 4 — the slice acceptance run (task 034), extended to area
+// 5 (task 041): one scripted pass over a fresh server on each
+// transport — register, walk the slice (exchange → gate → backbone →
+// spur → loop → cut), fight both charts, gain XP, sell the brass tag
+// at the broker, read the looking glass — then the routing table north
+// of the Trunk: the traceroute's patrol arrival, the leak's flapper
+// ambush (§4.15.1), the prefix drop and its sale — then SIGTERM and
+// check state.json is consistent. A refusal fails the run unless the
+// design intends it (the safe-room attack refusal).
 
 import (
 	"encoding/json"
@@ -136,9 +138,12 @@ func findSliceChar(st *store.State, name string) *store.Character {
 
 // assertSliceState reloads state.json through the store loader (§4.3
 // fail-closed — a torn or inconsistent file refuses here) and checks
-// the script's residue: the killer home with XP 20 / level 2 / 5
-// marks, the tag gone, one notice, both charts dead where they
-// fell, and the 033 journal beside the file.
+// the script's residue: the killer home with XP 41 / level 3 / 13
+// marks (the slice's 20 plus area 5's traceroute 5 + flapper 16 —
+// the XP pins every kill; the run now outlives the charts' 60 s
+// respawn, so the bogon and line-tapper are back home by shutdown and
+// only the flapper, fallen seconds ago, is checked dead), both drops
+// gone, one notice, and the 033 journal beside the file.
 func assertSliceState(t *testing.T, dataDir, charName, noticeText string) {
 	t.Helper()
 	world, err := content.Load(filepath.Join("..", "..", "content"))
@@ -158,20 +163,20 @@ func assertSliceState(t *testing.T, dataDir, charName, noticeText string) {
 	if killer.Room != "exchange" {
 		t.Errorf("room = %q, want exchange (the script ends at the broker)", killer.Room)
 	}
-	if killer.XP != 20 {
-		t.Errorf("XP = %d, want 20 (6 from the bogon + 14 from the line-tapper)", killer.XP)
+	if killer.XP != 41 {
+		t.Errorf("XP = %d, want 41 (6 + 14 from the slice, +5 traceroute, +16 flapper)", killer.XP)
 	}
-	if killer.Level != 2 {
-		t.Errorf("level = %d, want 2 (20 XP reaches §1.7's level-2 threshold)", killer.Level)
+	if killer.Level != 3 {
+		t.Errorf("level = %d, want 3 (41 XP crosses §1.7's level-3 threshold)", killer.Level)
 	}
-	if killer.MaxHP != 35 {
-		t.Errorf("MaxHP = %d, want 35 (30 + the level-up's +5)", killer.MaxHP)
+	if killer.MaxHP != 40 {
+		t.Errorf("MaxHP = %d, want 40 (30 + the three level-ups' +5)", killer.MaxHP)
 	}
 	if killer.HP <= 0 || killer.HP > killer.MaxHP {
 		t.Errorf("HP = %d/%d, want a live character inside its max", killer.HP, killer.MaxHP)
 	}
-	if killer.Marks != 5 {
-		t.Errorf("marks = %d, want 5 (one brass tag at its value)", killer.Marks)
+	if killer.Marks != 13 {
+		t.Errorf("marks = %d, want 13 (brass tag 5 + prefix 8)", killer.Marks)
 	}
 	if killer.Dead || killer.Guest {
 		t.Errorf("dead=%v guest=%v, want a live player", killer.Dead, killer.Guest)
@@ -181,17 +186,18 @@ func assertSliceState(t *testing.T, dataDir, charName, noticeText string) {
 		t.Errorf("account %q binding = %+v, want character %q", charName, acc, killer.ID)
 	}
 	if len(st.Items) != 0 {
-		t.Errorf("items = %+v, want none (the tag was sold, not left dangling)", st.Items)
+		t.Errorf("items = %+v, want none (both drops were sold, not left dangling)", st.Items)
 	}
 	if len(st.Notices) != 1 || st.Notices[0].Text != noticeText || st.Notices[0].Author != killer.ID {
 		t.Errorf("notices = %+v, want one %q authored by %s", st.Notices, noticeText, killer.ID)
 	}
 
-	if tramp := findSliceChar(st, "a bogon"); tramp == nil || !tramp.Dead || tramp.Room != "spur" {
-		t.Errorf("bogon = %+v, want dead in spur", tramp)
-	}
-	if toll := findSliceChar(st, "a line-tapper"); toll == nil || !toll.Dead || toll.Room != "cut" {
-		t.Errorf("line-tapper = %+v, want dead in cut", toll)
+	// The slice's charts respawn home 60 s after they fall and this
+	// run outlives that window — XP 41 (above) is their kill proof.
+	// The flapper fell seconds before shutdown: its body is still in
+	// the leak.
+	if flapper := findSliceChar(st, "a flapper"); flapper == nil || !flapper.Dead || flapper.Room != "leak" {
+		t.Errorf("flapper = %+v, want dead in leak", flapper)
 	}
 	if broker := findSliceChar(st, "the broker"); broker == nil || broker.Dead {
 		t.Errorf("broker = %+v, want alive in the exchange", broker)
@@ -262,6 +268,32 @@ func (tc *sliceText) wait(t *testing.T, substr string, d time.Duration) {
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("text: timed out waiting for %q\n--- output so far ---\n%q", substr, s)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
+// waitAny matches the earliest of several substrings from the moving
+// cursor, consumes it and reports which one — the fight outcomes
+// (kill vs own death) are mutually exclusive, but only the first
+// event may advance the cursor.
+func (tc *sliceText) waitAny(t *testing.T, d time.Duration, subs ...string) string {
+	t.Helper()
+	deadline := time.Now().Add(d)
+	for {
+		s := tc.snapshot()
+		at, which := -1, ""
+		for _, sub := range subs {
+			if i := strings.Index(s[tc.pos:], sub); i >= 0 && (at < 0 || i < at) {
+				at, which = i, sub
+			}
+		}
+		if at >= 0 {
+			tc.pos += at + len(which)
+			return which
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("text: timed out waiting for any of %q\n--- output so far ---\n%q", subs, s)
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
@@ -398,7 +430,222 @@ func (wc *sliceWS) waitLine(t *testing.T, substr string, d time.Duration) {
 	}
 }
 
+// waitAnyLine is waitLine over several candidates: the earliest match
+// wins, is consumed and reported (text's waitAny twin).
+func (wc *sliceWS) waitAnyLine(t *testing.T, d time.Duration, subs ...string) string {
+	t.Helper()
+	deadline := time.Now().Add(d)
+	for {
+		joined := strings.Join(wc.out, "\n")
+		at, which := -1, ""
+		for _, sub := range subs {
+			if i := strings.Index(joined[wc.pos:], sub); i >= 0 && (at < 0 || i < at) {
+				at, which = i, sub
+			}
+		}
+		if at >= 0 {
+			wc.pos += at + len(which)
+			return which
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			t.Fatalf("ws: timed out waiting for any of %q\n--- out ---\n%q\n--- refusals %v events %v",
+				subs, joined, wc.refusals, wc.events)
+		}
+		select {
+		case m, ok := <-wc.frames:
+			if !ok {
+				t.Fatalf("ws: connection closed waiting for %q\n--- out ---\n%q", subs, strings.Join(wc.out, "\n"))
+			}
+			wc.ingest(t, m)
+		case <-time.After(remaining):
+			t.Fatalf("ws: timed out waiting for any of %q\n--- out ---\n%q\n--- refusals %v events %v",
+				subs, strings.Join(wc.out, "\n"), wc.refusals, wc.events)
+		}
+	}
+}
+
 func (wc *sliceWS) close() { _ = wc.conn.Close() }
+
+// --- area 5 (§1.8): the routing table --------------------------------------
+
+// walkToRoutingTable walks exchange → gate → Trunk → the join,
+// pinning each §5.5 arrival block. Used at the leg's start and
+// after every respawn (players return to the Exchange, §4.9.1).
+func (tc *sliceText) walkToRoutingTable(t *testing.T) {
+	t.Helper()
+	for _, step := range []struct{ dir, block string }{
+		{"north", "\r\n\r\nThe Gate"},
+		{"north", "\r\n\r\nThe Trunk"},
+		{"north", "\r\n\r\nThe Routing Table"},
+	} {
+		tc.send(t, "go "+step.dir)
+		tc.wait(t, "You go "+step.dir+".", 10*time.Second)
+		tc.wait(t, step.block, 10*time.Second)
+	}
+}
+
+// walkToRoutingTable is the WS twin (blocks join with "\n").
+func (wc *sliceWS) walkToRoutingTable(t *testing.T) {
+	t.Helper()
+	for _, step := range []struct{ dir, block string }{
+		{"north", "\n\nThe Gate"},
+		{"north", "\n\nThe Trunk"},
+		{"north", "\n\nThe Routing Table"},
+	} {
+		wc.sendInput(t, "go "+step.dir)
+		wc.waitLine(t, "You go "+step.dir+".", 10*time.Second)
+		wc.waitLine(t, step.block, 10*time.Second)
+	}
+}
+
+// sliceArea5Text is the text leg through area 5 (owner decision
+// 2026-12-26): the join north of the Trunk, the traceroute's patrol,
+// the leak's ambush, the prefix home to the broker.
+//
+// Two races are scripted around, not through:
+//
+//   - the traceroute patrols every 100 ticks and does not skip an
+//     engagement, so the attack waits for a live arrival line — a
+//     step has just happened, the next is 10 s away, and the target
+//     cannot refuse the attack by being gone;
+//   - the flapper opens the fight on sight (§4.15.1), so
+//     combat.started must land before the script's own attack —
+//     which finds the engagement open and does nothing. A level-2
+//     character loses that open fight more often than it wins it, so
+//     a death costs only the 60 s respawn: full HP on return, the
+//     flapper keeps every point of damage, and the loop converges
+//     (bounded at four engagements).
+func sliceArea5Text(t *testing.T, tc *sliceText) {
+	tc.walkToRoutingTable(t)
+
+	for attempt := 0; ; attempt++ {
+		if attempt >= 4 {
+			t.Fatalf("traceroute survived %d engagements", attempt)
+		}
+		if attempt > 0 {
+			tc.walkToRoutingTable(t)
+		}
+		tc.wait(t, "a traceroute arrives.", 30*time.Second)
+		tc.send(t, "attack a traceroute")
+		tc.wait(t, "You attack a traceroute.", 10*time.Second)
+		if tc.waitAny(t, 60*time.Second, "a traceroute is dead.", "You are dead.") == "a traceroute is dead." {
+			break
+		}
+		tc.wait(t, "You return to the lattice at The Exchange.", 90*time.Second)
+	}
+	tc.wait(t, "You gain 5 XP. (total 25)", 10*time.Second)
+
+	for attempt := 0; ; attempt++ {
+		if attempt >= 4 {
+			t.Fatalf("flapper survived %d engagements", attempt)
+		}
+		if attempt > 0 {
+			tc.walkToRoutingTable(t)
+		}
+		tc.send(t, "go west")
+		tc.wait(t, "You go west.", 10*time.Second)
+		tc.wait(t, "a flapper attacks you.", 10*time.Second)
+		tc.wait(t, "\r\n\r\nThe Leak", 10*time.Second)
+		tc.send(t, "attack a flapper")
+		if tc.waitAny(t, 75*time.Second, "a flapper is dead.", "You are dead.") == "a flapper is dead." {
+			break
+		}
+		tc.wait(t, "You return to the lattice at The Exchange.", 90*time.Second)
+	}
+	tc.wait(t, "You gain 16 XP. (total 41)", 10*time.Second)
+	tc.wait(t, "You reach level 3.", 10*time.Second)
+	tc.wait(t, "You drop a prefix.", 10*time.Second)
+	tc.send(t, "get prefix")
+	tc.wait(t, "You pick up a prefix.", 10*time.Second)
+
+	// leak → join → Trunk → gate → exchange; the prefix sells for 8
+	// and the catalog line carries both wares.
+	tc.send(t, "go east")
+	tc.wait(t, "You go east.", 10*time.Second)
+	tc.wait(t, "\r\n\r\nThe Routing Table", 10*time.Second)
+	tc.send(t, "go south")
+	tc.wait(t, "You go south.", 10*time.Second)
+	tc.wait(t, "\r\n\r\nThe Trunk", 10*time.Second)
+	tc.send(t, "go south")
+	tc.wait(t, "You go south.", 10*time.Second)
+	tc.wait(t, "\r\n\r\nThe Gate", 10*time.Second)
+	tc.send(t, "go south")
+	tc.wait(t, "You go south.", 10*time.Second)
+	tc.wait(t, "\r\n\r\nThe Exchange", 10*time.Second)
+	tc.wait(t, `On the looking glass: "acceptance run" — slice-runner.`, 10*time.Second)
+	tc.send(t, "sell prefix")
+	tc.wait(t, "You sell a prefix for 8 marks.", 10*time.Second)
+	tc.send(t, "list")
+	tc.wait(t, "The broker buys: a brass tag (5 marks), a prefix (8 marks).", 10*time.Second)
+	tc.send(t, "status")
+	tc.wait(t, "XP 41/60", 10*time.Second)
+}
+
+// sliceArea5WS is the WebSocket twin of sliceArea5Text.
+func sliceArea5WS(t *testing.T, wc *sliceWS) {
+	wc.walkToRoutingTable(t)
+
+	for attempt := 0; ; attempt++ {
+		if attempt >= 4 {
+			t.Fatalf("traceroute survived %d engagements", attempt)
+		}
+		if attempt > 0 {
+			wc.walkToRoutingTable(t)
+		}
+		wc.waitLine(t, "a traceroute arrives.", 30*time.Second)
+		wc.sendInput(t, "attack a traceroute")
+		wc.waitLine(t, "You attack a traceroute.", 10*time.Second)
+		if wc.waitAnyLine(t, 60*time.Second, "a traceroute is dead.", "You are dead.") == "a traceroute is dead." {
+			break
+		}
+		wc.waitLine(t, "You return to the lattice at The Exchange.", 90*time.Second)
+	}
+	wc.waitLine(t, "You gain 5 XP. (total 25)", 10*time.Second)
+
+	for attempt := 0; ; attempt++ {
+		if attempt >= 4 {
+			t.Fatalf("flapper survived %d engagements", attempt)
+		}
+		if attempt > 0 {
+			wc.walkToRoutingTable(t)
+		}
+		wc.sendInput(t, "go west")
+		wc.waitLine(t, "You go west.", 10*time.Second)
+		wc.waitLine(t, "a flapper attacks you.", 10*time.Second)
+		wc.waitLine(t, "\n\nThe Leak", 10*time.Second)
+		wc.sendInput(t, "attack a flapper")
+		if wc.waitAnyLine(t, 75*time.Second, "a flapper is dead.", "You are dead.") == "a flapper is dead." {
+			break
+		}
+		wc.waitLine(t, "You return to the lattice at The Exchange.", 90*time.Second)
+	}
+	wc.waitLine(t, "You gain 16 XP. (total 41)", 10*time.Second)
+	wc.waitLine(t, "You reach level 3.", 10*time.Second)
+	wc.waitLine(t, "You drop a prefix.", 10*time.Second)
+	wc.sendInput(t, "get prefix")
+	wc.waitLine(t, "You pick up a prefix.", 10*time.Second)
+
+	wc.sendInput(t, "go east")
+	wc.waitLine(t, "You go east.", 10*time.Second)
+	wc.waitLine(t, "\n\nThe Routing Table", 10*time.Second)
+	wc.sendInput(t, "go south")
+	wc.waitLine(t, "You go south.", 10*time.Second)
+	wc.waitLine(t, "\n\nThe Trunk", 10*time.Second)
+	wc.sendInput(t, "go south")
+	wc.waitLine(t, "You go south.", 10*time.Second)
+	wc.waitLine(t, "\n\nThe Gate", 10*time.Second)
+	wc.sendInput(t, "go south")
+	wc.waitLine(t, "You go south.", 10*time.Second)
+	wc.waitLine(t, "\n\nThe Exchange", 10*time.Second)
+	wc.waitLine(t, `On the looking glass: "ws acceptance run" — ws-runner.`, 10*time.Second)
+	wc.sendInput(t, "sell prefix")
+	wc.waitLine(t, "You sell a prefix for 8 marks.", 10*time.Second)
+	wc.sendInput(t, "list")
+	wc.waitLine(t, "The broker buys: a brass tag (5 marks), a prefix (8 marks).", 10*time.Second)
+	wc.sendInput(t, "status")
+	wc.waitLine(t, "XP 41/60", 10*time.Second)
+}
 
 // --- the two passes ----------------------------------------------------------
 
@@ -506,14 +753,17 @@ func sliceTextPass(t *testing.T, sv *sliceServe) {
 	tc.wait(t, `On the looking glass: "acceptance run" — slice-runner.`, 10*time.Second)
 
 	// The broker buys the tag for 5 marks; the list line is the
-	// re-pinned template over the post-036 item name; status shows
-	// the levelled character.
+	// re-pinned template over the post-036 item name — the catalog
+	// now also carries area 5's prefix (value 8). Status shows the
+	// levelled character.
 	tc.send(t, "sell brass")
 	tc.wait(t, "You sell a brass tag for 5 marks.", 10*time.Second)
 	tc.send(t, "list")
-	tc.wait(t, "The broker buys: a brass tag (5 marks).", 10*time.Second)
+	tc.wait(t, "The broker buys: a brass tag (5 marks), a prefix (8 marks).", 10*time.Second)
 	tc.send(t, "status")
 	tc.wait(t, "XP 20/40", 10*time.Second)
+
+	sliceArea5Text(t, tc)
 
 	assertSliceRefusals(t, tc.snapshot())
 }
@@ -633,9 +883,11 @@ func sliceWSPass(t *testing.T, sv *sliceServe) {
 	wc.sendInput(t, "sell brass")
 	wc.waitLine(t, "You sell a brass tag for 5 marks.", 10*time.Second)
 	wc.sendInput(t, "list")
-	wc.waitLine(t, "The broker buys: a brass tag (5 marks).", 10*time.Second)
+	wc.waitLine(t, "The broker buys: a brass tag (5 marks), a prefix (8 marks).", 10*time.Second)
 	wc.sendInput(t, "status")
 	wc.waitLine(t, "XP 20/40", 10*time.Second)
+
+	sliceArea5WS(t, wc)
 
 	for _, r := range wc.refusals {
 		if !sliceAllowedRefusals[r] {

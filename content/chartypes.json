@@ -30,5 +30,29 @@
     "respawn": 60,
     "drops": ["brass-token"],
     "aggressive": false
+  },
+  {
+    "id": "traceroute",
+    "name": "a traceroute",
+    "description": "A traceroute walking the path in order. Patrols the Routing Table and the Next Hop. Does not fight.",
+    "hp": 8,
+    "damage": 2,
+    "xp": 5,
+    "room": "routing-table",
+    "respawn": 60,
+    "aggressive": false,
+    "schedule": ["routing-table", "next-hop"]
+  },
+  {
+    "id": "flapper",
+    "name": "a flapper",
+    "description": "A route that keeps appearing and disappearing. Holds the Leak. Drops a prefix.",
+    "hp": 18,
+    "damage": 5,
+    "xp": 16,
+    "room": "leak",
+    "respawn": 60,
+    "drops": ["prefix"],
+    "aggressive": true
   }
 ]
