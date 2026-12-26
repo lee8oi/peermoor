@@ -17,7 +17,7 @@
     "xp": 6,
     "room": "spur",
     "respawn": 60,
-    "aggressive": true
+    "aggressive": false
   },
   {
     "id": "toll-taker",
@@ -29,6 +29,6 @@
     "room": "cut",
     "respawn": 60,
     "drops": ["brass-token"],
-    "aggressive": true
+    "aggressive": false
   }
 ]

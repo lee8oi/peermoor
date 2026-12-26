@@ -109,6 +109,11 @@ func Lines(ev event.Event, obs Observer, snap Snapshot) []string {
 		if second {
 			return []string{"You attack " + ev.Subject.Name + "."}
 		}
+		if obs.ID != "" && obs.ID == ev.Subject.ID {
+			// §4.15: the subject of an NPC-opened fight gets the
+			// defender line (the actor's session does not exist).
+			return []string{ev.Actor.Name + " attacks you."}
+		}
 		return []string{ev.Actor.Name + " attacks " + ev.Subject.Name + "."}
 
 	case event.TypeCombatDamage:

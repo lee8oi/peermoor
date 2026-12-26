@@ -145,7 +145,8 @@ func ruleUniqueness(w *World) []error {
 
 // ruleReferences: exit targets are rooms, room realms are realms,
 // chartype drops are itemtypes, chartype room and schedule entries
-// are rooms (§7.5 rule 3).
+// are rooms; schedule steps are announced-connected (incl. the wrap)
+// and the spawn starts the loop (§7.5 rule 3, §4.15.3).
 func ruleReferences(w *World) []error {
 	var errs []error
 	rooms := map[string]bool{}
@@ -185,8 +186,39 @@ func ruleReferences(w *World) []error {
 				errs = append(errs, fmt.Errorf("chartype %q: schedule entry %q is not a room", c.ID, s))
 			}
 		}
+		// §4.15.3 schedule additions: every consecutive pair,
+		// including the wrap from last to first, is joined by an
+		// announced exit (rule 4's symmetry covers the reverse
+		// direction); a single-entry schedule has no pair to walk.
+		for i := 0; i < len(c.Schedule); i++ {
+			from, to := c.Schedule[i], c.Schedule[(i+1)%len(c.Schedule)]
+			if from == to || announcedExit(w, from, to) {
+				continue
+			}
+			errs = append(errs, fmt.Errorf("chartype %q: schedule step %q → %q has no announced exit", c.ID, from, to))
+		}
+		// and the spawn is the start of the loop.
+		if c.Room != "" && len(c.Schedule) > 0 && c.Room != c.Schedule[0] {
+			errs = append(errs, fmt.Errorf("chartype %q: room %q must be schedule[0] %q", c.ID, c.Room, c.Schedule[0]))
+		}
 	}
 	return errs
+}
+
+// announcedExit reports whether from has an announced exit to to.
+func announcedExit(w *World, from, to string) bool {
+	for i := range w.Rooms {
+		if w.Rooms[i].ID != from {
+			continue
+		}
+		for _, e := range w.Rooms[i].Exits {
+			if e.Target == to && e.State == Announced {
+				return true
+			}
+		}
+		return false
+	}
+	return false
 }
 
 // ruleSymmetry: every exit has a reverse exit on its target in the

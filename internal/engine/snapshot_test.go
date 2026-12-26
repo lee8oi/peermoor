@@ -50,7 +50,7 @@ func testWorld() *content.World {
 			},
 		},
 		Chartypes: []content.Chartype{
-			{ID: "road-tramp", Name: "a road-tramp", Description: "d", HP: 10, Damage: 2, XP: 6, Room: "spur", Aggressive: true},
+			{ID: "road-tramp", Name: "a road-tramp", Description: "d", HP: 10, Damage: 2, XP: 6, Room: "spur", Aggressive: false}, // 040: matches the shipped flip
 		},
 		Itemtypes: []content.Itemtype{
 			{ID: "brass-token", Name: "a brass token", Description: "d", Value: 5},

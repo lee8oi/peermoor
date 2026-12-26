@@ -343,3 +343,23 @@ func TestLinesUnknownTypeRendersNothing(t *testing.T) {
 		t.Errorf("unknown type rendered %#v", got)
 	}
 }
+
+// subjectLine pins the §4.15 §5.6 amendment: the subject of
+// combat.started (the defender in an NPC-opened fight) sees
+// "<attacker> attacks you."; everyone else keeps the third-person
+// line.
+func TestCombatStartedSubjectLine(t *testing.T) {
+	ev := event.Event{Type: event.TypeCombatStarted, Room: "spur",
+		Actor: char("c-tramp", "a road-tramp"), Subject: char("c-me", "mara")}
+
+	got := Lines(ev, Observer{ID: "c-me", Name: "mara"}, stubSnap{})
+	if len(got) != 1 || got[0] != "a road-tramp attacks you." {
+		t.Errorf("subject lines = %q, want [\"a road-tramp attacks you.\"]", got)
+	}
+
+	// A mere room-mate keeps the third-person line.
+	got = Lines(ev, Observer{ID: "c-x", Name: "bob"}, stubSnap{})
+	if len(got) != 1 || got[0] != "a road-tramp attacks mara." {
+		t.Errorf("other lines = %q, want [\"a road-tramp attacks mara.\"]", got)
+	}
+}

@@ -26,6 +26,9 @@ const (
 	CombatRoundTicks uint64 = 10
 	// RespawnTicks is the 60 s death-to-respawn delay (§4.9.1).
 	RespawnTicks uint64 = 600
+	// PatrolTicks is the §4.15.2 patrol cadence: a scheduled chart
+	// steps one room on every tick where Tick%PatrolTicks == 0.
+	PatrolTicks uint64 = 100
 	// playerBaseDamage is the §1.7 level-1 player damage; each level
 	// adds +1 (§1.7 levelling).
 	playerBaseDamage = 4
@@ -531,13 +534,27 @@ func (e *Engine) Step() error {
 		}
 	}
 
+	// 1b. sight (§4.15.1): aggressive charts open a fight on an
+	// unengaged player in their non-safe room — after this tick's
+	// submits, before the rounds (first round T+CombatRoundTicks).
+	evs, d := e.sightPhase()
+	tickEvents = append(tickEvents, evs...)
+	dirty = dirty || d
+
 	// 2. combat rounds (10-tick cadence, starter first).
-	evs, d := e.combatRounds()
+	evs, d = e.combatRounds()
 	tickEvents = append(tickEvents, evs...)
 	dirty = dirty || d
 
 	// 3. respawns (600-tick deadlines).
 	evs, d = e.respawnTick()
+	tickEvents = append(tickEvents, evs...)
+	dirty = dirty || d
+
+	// 3b. patrol (§4.15.2): scheduled charts step one room per 100
+	// ticks — after the rounds and respawns (a chart that died this
+	// tick does not step), before the seq stamp.
+	evs, d = e.patrolPhase()
 	tickEvents = append(tickEvents, evs...)
 	dirty = dirty || d
 

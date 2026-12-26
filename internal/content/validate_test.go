@@ -128,14 +128,16 @@ func TestValidateRule3References(t *testing.T) {
 	w.Chartypes[0].Schedule = []string{"phantom"}
 
 	errs := Validate(w)
-	if len(errs) != 5 {
-		t.Fatalf("got %d errors, want 5: %v", len(errs), errs)
+	if len(errs) != 6 {
+		t.Fatalf("got %d errors, want 6: %v", len(errs), errs)
 	}
 	assertHas(t, errs, `room "exchange": realm "ghost" is not a realm`)
 	assertHas(t, errs, `room "exchange": exit "east": target "nowhere" is not a room`)
 	assertHas(t, errs, `chartype "factor": drop "nope" is not an itemtype`)
 	assertHas(t, errs, `chartype "factor": room "gone" is not a room`)
 	assertHas(t, errs, `chartype "factor": schedule entry "phantom" is not a room`)
+	// §4.15.3: the spawn must start the loop (room set + schedule).
+	assertHas(t, errs, `chartype "factor": room "gone" must be schedule[0] "phantom"`)
 }
 
 func TestValidateRule4Symmetry(t *testing.T) {
@@ -348,4 +350,44 @@ func TestLoadRefusesBrokenWorld(t *testing.T) {
 			t.Errorf("line %d = %q, want %q", i, lines[i], wnt)
 		}
 	}
+}
+
+// §4.15.3: a schedule whose consecutive pairs (incl. the wrap) follow
+// announced exits is accepted.
+func TestValidateRule3ScheduleAccepted(t *testing.T) {
+	w := validWorld()
+	w.Chartypes[0].Room = "exchange"
+	w.Chartypes[0].Schedule = []string{"exchange", "gate"}
+	if errs := Validate(w); len(errs) != 0 {
+		t.Errorf("valid patrol refused: %v", errs)
+	}
+}
+
+// A non-adjacent pair without an announced exit is refused — both the
+// broken step and the wrap; the valid step is not flagged.
+func TestValidateRule3SchedulePair(t *testing.T) {
+	w := validWorld()
+	w.Rooms = append(w.Rooms, Room{
+		ID: "yard", Name: "The Yard", Realm: "peermoor", Kind: KindWild,
+		Description: "d",
+		Exits:       []Exit{{Direction: North, Target: "gate", State: Announced}},
+	})
+	w.Chartypes[0].Room = "exchange"
+	w.Chartypes[0].Schedule = []string{"exchange", "gate", "yard"}
+
+	errs := Validate(w)
+	assertHas(t, errs, `chartype "factor": schedule step "gate" → "yard" has no announced exit`)
+	assertHas(t, errs, `chartype "factor": schedule step "yard" → "exchange" has no announced exit`)
+	if hasErr(errs, `schedule step "exchange" → "gate"`) {
+		t.Errorf("the connected step was flagged: %v", errs)
+	}
+}
+
+// The spawn starts the loop: room must equal schedule[0].
+func TestValidateRule3ScheduleSpawn(t *testing.T) {
+	w := validWorld()
+	w.Chartypes[0].Room = "gate"
+	w.Chartypes[0].Schedule = []string{"exchange", "gate"}
+	errs := Validate(w)
+	assertHas(t, errs, `chartype "factor": room "gate" must be schedule[0] "exchange"`)
 }
