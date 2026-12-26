@@ -167,6 +167,43 @@ but longer; the Routing Table reads better as a place); "a leak" for the
 aggressive mob (already a room); "a route" for the item (a prefix is the
 thing that is advertised and dropped).
 
+## Area 6 — the colo (patch-panel, cage-row, cold-aisle, rack, pdu)
+
+**Status: ACCEPTED by the owner 2026-12-26** (as proposed; recorded in
+sessions/notes/owner-decisions.md). Owner picked area 6 from the
+expansion ladder. Layer: the data centre —
+the physical hall a network's equipment sits in: the cage row, the cold
+aisle, the rack, the PDU, the patch panel.
+
+Words the layer owns: colo, cage, rack, cage row, cold aisle, hot aisle,
+PDU, patch panel, cross-connect, cabinet, floor tile.
+
+| slot | id | proposed display name | the reading |
+|------|----|-----------------------|-------------|
+| room (join) | `patch-panel` | **The Patch Panel** | where the run from the Cut is terminated and jumpered on |
+| room (hub) | `cage-row` | **The Cage Row** | the row of cages that is the hall's spine |
+| room | `cold-aisle` | **The Cold Aisle** | the aisle on the cool side of the racks |
+| room (dead end) | `rack` | **The Rack** | one rack, the end of the row |
+| room (dead end) | `pdu` | **The PDU** | the power strip that feeds it |
+
+Why it fits: the colo is the one layer the map does not have — the
+physical hall. The patch panel is where outside plant lands (the Cut's
+run ends there), the cage row is the hall's spine, the cold aisle is the
+walkway between rows, and the rack and the PDU are its two dead ends —
+equipment and power. Every word is ordinary data-centre vocabulary used
+in its ordinary sense; no invented slang, no cyber-anything. The A6.2
+graph's shape carries the layer: a corridor (patch-panel → cage-row →
+cold-aisle → rack) with a power spur (pdu) off the hub.
+
+Alternatives considered: "The Cage" for the hub (shorter, but the row
+reads as the spine and the cage reads as one enclosure); "The Cabinet"
+for the rack (both correct; rack is the plainer word); "The Floor Tile"
+for the cold aisle (too small a thing for a room); "The Cross-Connect"
+for the join (already the Local Loop's word in Area 4, §1.4).
+
+Cast and item slots (proposed alongside, pinned at A6.4): a cage hand
+(patrol), a hot-aisle crawler (aggressive), and a jumper (item).
+
 ## What stays the same on any pick
 
 - Room, chartype and itemtype ids (slugs are permanent, §1.3); the map

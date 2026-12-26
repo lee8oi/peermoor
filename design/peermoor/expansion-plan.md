@@ -104,7 +104,7 @@ south (−1,1); Exchange east (1,0), west (−1,0).
 | area | working name | vocabulary layer | joins at | wakes |
 |---|---|---|---|---|
 | 5 | the routing table | control plane: route, prefix, next hop, metric, preference, default route, blackhole, flap, leak, traceroute | Trunk north (0,3) | E1, E2 |
-| 6 | the colo | the data centre: cage, rack, cage row, cold aisle, PDU, patch panel | Cut or Cable Yard east | E3 |
+| 6 | the colo | the data centre: cage, rack, cage row, cold aisle, PDU, patch panel | Cut east (3,2) | E3 (stays postponed) |
 | 7 | the peering fabric | a second exchange in a neighbouring realm: peering, meet-me, route server | Gate west (−1,1) | new realm + gate; E3 |
 | 8 | the last mile | the subscriber end: NID, demarc, drop, handhole, pedestal | Cable Yard north (1,4) | — |
 | 9 | the null route | where traffic is discarded: blackhole, discard, sinkhole, drop | deep (TBD) | E1 |
@@ -129,7 +129,27 @@ routing-table ↔ next-hop, not aggressive), a flapper (aggressive, in
 leak, drops the prefix). Item: a prefix (value 8). No merchant, no glass,
 no realm.
 
+## 5a. Area 6 — the colo (DESIGNED 2026-12-26)
+
+Owner picked area 6; the join cell was owner-picked at A6.1: Cut east
+(3,2). The design lives in `sections/1-vocabulary.md §1.9` and the names
+in `names.md` Area 6 (accepted 2026-12-26). No engine change: E3 stays
+postponed (no exchange-kind room, no merchant).
+
+Summary: join `cut` east → `patch-panel` (3,2); the area is
+`patch-panel` (3,2) → `cage-row` (4,2) → `cold-aisle` (4,3) → `rack`
+(4,4), with `pdu` (4,1) south of the hub. Cast: a cage hand (patrols
+cage-row ↔ cold-aisle, not aggressive, 12/3/8), a hot-aisle crawler
+(aggressive, in rack, 20/5/18, drops the jumper). Item: a jumper (value
+10). No merchant, no glass, no realm. Step ladder:
+`design/peermoor/areas/area6-steps.md` (A6.0–A6.5 settled; A6.6 design
+block written; A6.7 task files next).
+
 ## 6. Per-area process
+
+Superseded by `design/peermoor/area-process.md` (owner-confirmed
+2026-12-26): area work is cut into one-question steps per session, with
+step cards in `design/peermoor/areas/<area>-steps.md`.
 
 A DESIGNER session for one area: (a) confirm the area and its grid cells;
 (b) write the area's names into `names.md` and ask for acceptance;

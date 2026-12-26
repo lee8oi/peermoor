@@ -203,6 +203,25 @@ func (s *Server) promptCharacter(r *lineReader, w *writer, account string) (char
 	}
 }
 
+// promptOrClosed writes prompt unless sink closes first. A prompt
+// blocks on the session's unbuffered connection until the client
+// reads, and on quit nobody reads any more — so the write runs beside
+// a select on Closed() and a closed sink always wins the race
+// (task 044: the loop's check-then-prompt could pass a beat before
+// the engine's Close landed and wedge forever). The abandoned write
+// is released by Session's deferred conn close. Reports whether the
+// sink closed; a write error is returned as-is.
+func promptOrClosed(w *writer, prompt string, sink *engine.Sink) (closed bool, err error) {
+	prompted := make(chan error, 1)
+	go func() { prompted <- w.Prompt(prompt) }()
+	select {
+	case err := <-prompted:
+		return false, err
+	case <-sink.Closed():
+		return true, nil
+	}
+}
+
 // promptLoop is the logged-in text session (§4.8): one reader
 // goroutine feeds input lines to the engine; this loop drains the
 // session's Sink and writes whatever comes back — events rendered
@@ -283,7 +302,14 @@ func (s *Server) promptLoop(r *lineReader, w *writer, sink *engine.Sink, obs ren
 			}
 			if wrote && pending {
 				pending = false
-				if err := w.Prompt("> "); err != nil {
+				// The check above can pass a beat before the
+				// engine's Close lands (the quit line's enqueue
+				// precedes it on another goroutine): prompt beside
+				// Closed() so that interleaving ends the session
+				// instead of wedging the loop on the unbuffered
+				// connection (task 044).
+				closed, err := promptOrClosed(w, "> ", sink)
+				if err != nil || closed {
 					return
 				}
 			}

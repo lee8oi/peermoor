@@ -69,11 +69,14 @@ func (e *Engine) sightPhase() ([]event.Event, bool) {
 // ticks where Tick%PatrolTicks == 0, chartypes in content order
 // then character id ascending, announced exits only. The current
 // room must appear in the schedule (else the chart stays put), the
-// next entry wraps last → first, and a dead chart does not step.
-// The move emits the same room.left + room.entered pair a player
-// move does; no §5.5 block follows — session-only lines have no
-// session here. The room change rides the normal commit path, so a
-// restart resumes the chart wherever state.json holds it.
+// next entry wraps last → first, and neither a dead nor an engaged
+// chart steps — an engaged one holds position for the tick (task
+// 043: a fighting mob does not walk away mid-fight; the next
+// cadence tick after the fight ends steps as usual). The move
+// emits the same room.left + room.entered pair a player move does;
+// no §5.5 block follows — session-only lines have no session here.
+// The room change rides the normal commit path, so a restart
+// resumes the chart wherever state.json holds it.
 func (e *Engine) patrolPhase() ([]event.Event, bool) {
 	if e.world == nil || e.st.Tick%PatrolTicks != 0 {
 		return nil, false
@@ -85,7 +88,7 @@ func (e *Engine) patrolPhase() ([]event.Event, bool) {
 		}
 		var ids []string
 		for id, c := range e.st.Characters {
-			if c.Chartype == chart.ID && !c.Dead {
+			if c.Chartype == chart.ID && !c.Dead && !e.engaged(id) {
 				ids = append(ids, id)
 			}
 		}

@@ -50,7 +50,7 @@ built by task 040 (as built note in §4.15); the document is split into
 
 | § | Section | File | State |
 |---|---------|------|-------|
-| 1 | Vocabulary & world model | `sections/1-vocabulary.md` | written 2026-12-23; names 2026-12-25 |
+| 1 | Vocabulary & world model | `sections/1-vocabulary.md` | written 2026-12-23; names 2026-12-25; §1.9 area 6 2026-12-26 |
 | 2 | Event taxonomy | `sections/2-events.md` | written 2026-12-23 |
 | 3 | Verb registry | `sections/3-verbs.md` | written 2026-12-23 |
 | 4 | Persistence & tick (AUDITOR A1–E11, folded 2026-12-24) | `sections/4-persistence.md` | written 2026-12-24; §4.15 2026-12-26 |
@@ -90,9 +90,13 @@ control, licensing, and customisation.
 
 Expansion of the world (new areas, new capabilities) is governed by
 `design/peermoor/expansion-plan.md`: the standing rules every new area
-follows, the engine capability ledger, the grid anchor, the candidate
-ladder, and the per-area process. Area 5 (the routing table) is the
-next area; its design is in `sections/1-vocabulary.md §1.8`.
+follows, the engine capability ledger, the grid anchor, and the candidate
+ladder. Area 5 (the routing table) is designed — `sections/1-vocabulary.md
+§1.8`. Area 6 (the colo) is designed — `sections/1-vocabulary.md §1.9`
+(step ladder `design/peermoor/areas/area6-steps.md`). Per-area work runs
+one step per session under `design/peermoor/area-process.md` (which
+supersedes expansion-plan.md §6). Area 7 (the peering fabric) is the next
+area on the ladder.
 
 ---
 

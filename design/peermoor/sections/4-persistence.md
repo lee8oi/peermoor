@@ -448,7 +448,9 @@ content-schema change**, **no state-schema change**.
   move to the next entry, wrapping last → first. The move requires an
   announced exit from current to next (validation below guarantees one).
   A dead chart does not step. A chart whose room is not in its schedule
-  stays put.
+  stays put. A chart engaged in combat skips its patrol step for that
+  tick (per-tick: when the engagement ends, the next cadence tick steps
+  the loop from wherever the chart stands).
 - *Events.* The same `room.left` + `room.entered` pair a player move
   emits (§2.4): actor the NPC, room as for any move, `direction` the
   exit's direction (and `to` / `from` room slugs). The existing renderer
@@ -481,6 +483,12 @@ a cadence tick revives first and may step that same tick. Sight keys on
 the chartype field (any chart instance), not on the `npc-` id. Within a
 chartype, NPCs are ordered by character id ascending alongside the
 player order.
+
+**As built (task 043, 2026-12-26).** A scheduled chart engaged in
+combat skips its patrol step for that tick (folded into the §4.15.2
+step bullet above). The skip is per-tick: when the engagement ends, the
+next cadence tick steps the loop from wherever the chart stands; dead,
+out-of-schedule and empty-schedule behaviour is unchanged.
 
 ---
 

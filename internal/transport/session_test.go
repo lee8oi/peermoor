@@ -744,3 +744,69 @@ func TestSessionLoginCaseInsensitiveWithRealStore(t *testing.T) {
 	cl.readExact("You step out of the lattice.\r\n")
 	<-done
 }
+
+// --- promptOrClosed (task 044: the quit-path re-prompt race) ----------------
+
+// A prompt blocks on the unbuffered connection until the client
+// reads; on quit nobody reads any more. The sink's Close follows the
+// quit line's enqueue on another goroutine, so the loop's
+// check-then-prompt could pass a beat early and wedge forever
+// (observed: TestSessionNewAccountFlow hung under -race + parallel
+// packages, log 043). The re-prompt must end when the sink closes.
+func TestPromptOrClosedEndsWhenSinkCloses(t *testing.T) {
+	srv, cli := net.Pipe()
+	defer srv.Close()
+	defer cli.Close() // never read: Prompt stays blocked
+	w := newWriter(srv)
+	sink := engine.NewSink(4)
+
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		sink.Close()
+	}()
+
+	type result struct {
+		closed bool
+		err    error
+	}
+	res := make(chan result, 1)
+	go func() {
+		closed, err := promptOrClosed(w, "> ", sink)
+		res <- result{closed, err}
+	}()
+
+	select {
+	case r := <-res:
+		if r.err != nil {
+			t.Errorf("err = %v, want nil (the sink ends it, not the write)", r.err)
+		}
+		if !r.closed {
+			t.Error("closed = false, want true")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("promptOrClosed wedged although the sink closed")
+	}
+}
+
+// The ordinary path is untouched: the client reads, the prompt
+// completes, no error, sink reported open — the loop would carry on.
+func TestPromptOrClosedCompletesWhenClientReads(t *testing.T) {
+	srv, cli := net.Pipe()
+	defer srv.Close()
+	w := newWriter(srv)
+	sink := engine.NewSink(4)
+
+	go func() {
+		buf := make([]byte, len("> "))
+		_, _ = io.ReadFull(cli, buf) // consume the prompt
+		_ = cli.Close()
+	}()
+
+	closed, err := promptOrClosed(w, "> ", sink)
+	if err != nil {
+		t.Fatalf("err = %v, want nil", err)
+	}
+	if closed {
+		t.Error("closed = true, want false (prompt delivered)")
+	}
+}

@@ -173,6 +173,14 @@ terms the code already uses. Numbers are slice values, not engine limits.
 | a flapper (`flapper`) | 18 | 5 | 16 | aggressive (§4.15 `aggressive`): attacks on sight; respawns 60 s, in `leak`; drops `prefix` |
 | a prefix (`prefix`) | — | — | — | value 8 marks (the broker buys at value) |
 
+**Area 6 numbers** (the colo, 2026-12-26 — §1.9)
+
+| Thing | HP | Damage | XP | Other |
+|-------|----|--------|----|-------|
+| a cage hand (`cage-hand`) | 12 | 3 | 8 | patrols cage-row ↔ cold-aisle (§4.15 `schedule`); not aggressive; respawns 60 s, in `cage-row`; no drops |
+| a hot-aisle crawler (`hot-aisle-crawler`) | 20 | 5 | 18 | aggressive (§4.15 `aggressive`): attacks on sight; respawns 60 s, in `rack`; drops `jumper` |
+| a jumper (`jumper`) | — | — | — | value 10 marks (the broker buys at value) |
+
 - **Player death and respawn (§4.9.1):** a dead player character respawns
   in the Exchange after 60 s (600 ticks) at full HP, keeping level, XP,
   marks and pack.
@@ -254,6 +262,68 @@ to stand in. The traceroute patrols `routing-table` ↔ `next-hop` every
 10 s (§4.15) and is not aggressive — it is scenery that walks.
 
 Numbers are area-5 values, not engine limits.
+
+### 1.9 Area 6 — the colo (expansion, 2026-12-26)
+
+Second area beyond the seven-room slice (§1.4), after area 5 (§1.8). One
+link in: the Cut (`cut`) east to the area's join room. Data-centre
+vocabulary layer (`names.md` Area 6, accepted 2026-12-26); realm-less;
+no merchant, no looking glass, no new realm, no new kind. Designed
+against the v0.1.0 + task 040 engine: no engine change, no new event
+type, no schema change. **E3 stays postponed** — no exchange-kind room;
+the colo's item is sold at the Exchange.
+
+Grid cells (x east, y north; joins the Cut at (2,2) east):
+
+```
+                                        [ rack ] (4,4)
+                                            |
+                                      [ cold-aisle ] (4,3)
+                                            |
+[ cut ] (2,2) — [ patch-panel ] (3,2) — [ cage-row ] (4,2)
+                                            |
+                                        [ pdu ] (4,1)
+```
+
+| id | name | kind | exits | contents | notes |
+|----|------|------|-------|----------|-------|
+| `patch-panel` | The Patch Panel | route | west→cut, east→cage-row | — | the join; where the run from the Cut lands |
+| `cage-row` | The Cage Row | route | west→patch-panel, north→cold-aisle, south→pdu | a cage hand | the area's hub: the row of cages |
+| `cold-aisle` | The Cold Aisle | route | south→cage-row, north→rack | — (patrol stop) | the cold aisle; the cage hand's far room |
+| `rack` | The Rack | wild | south→cold-aisle | a hot-aisle crawler | the dead end; the aggressive room |
+| `pdu` | The PDU | wild | north→cage-row | — | quiet dead end; the power strip |
+
+All links announced, two-way, grid-honest; no `safe` on any room (route
+and wild cannot be safe); every room reachable from `exchange` over
+announced exits (through the existing Cut east link). `cut` gains one
+exit east→patch-panel and one description sentence; no other existing
+room is touched.
+
+Cast (ids permanent; displayed lower-case article form):
+
+| id | name | room | hp | damage | xp | respawn | aggressive | schedule | drops |
+|----|------|------|----|--------|----|---------|------------|----------|-------|
+| `cage-hand` | a cage hand | `cage-row` | 12 | 3 | 8 | 60 | false | `["cage-row","cold-aisle"]` | — |
+| `hot-aisle-crawler` | a hot-aisle crawler | `rack` | 20 | 5 | 18 | 60 | true | — | `jumper` |
+
+Item: **a jumper** (`jumper`) — value 10 marks, the crawler's drop,
+bought by the broker in the Exchange (value > 0, no merchant change
+needed).
+
+Flee-order check (§1 rule 8, §3.2: first announced exit in north,
+south, east, west order): the aggressive crawler sits in `rack`, whose
+only exit is south → `cold-aisle` (route, no aggressive chart; the cage
+hand patrols there and is not aggressive, so the flee target is never
+worse). `pdu`'s only exit is north → `cage-row` (route). Every route
+room on the entry path is calm, and the crawler does not patrol, so it
+never leaves `rack`. Nobody flees into the crawler.
+
+Aggression in context: the crawler is the colo's only aggressive chart —
+a player entering The Rack is attacked on sight and must win or flee
+south. The cage hand patrols `cage-row` ↔ `cold-aisle` every 10 s
+(§4.15) and is not aggressive — a light patrol that walks the row.
+
+Numbers are area-6 values, not engine limits.
 
 ---
 

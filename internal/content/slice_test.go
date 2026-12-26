@@ -34,16 +34,16 @@ func TestSliceLoad(t *testing.T) {
 	if len(w.Realms) != 1 || w.Realms[0].ID != "peermoor" {
 		t.Errorf("realms = %+v, want exactly realm peermoor", w.Realms)
 	}
-	if len(w.Rooms) != 11 {
-		t.Errorf("len(Rooms) = %d, want 11", len(w.Rooms))
+	if len(w.Rooms) != 16 {
+		t.Errorf("len(Rooms) = %d, want 16", len(w.Rooms))
 	}
-	if len(w.Chartypes) != 5 {
-		t.Errorf("len(Chartypes) = %d, want 5", len(w.Chartypes))
+	if len(w.Chartypes) != 7 {
+		t.Errorf("len(Chartypes) = %d, want 7", len(w.Chartypes))
 	}
-	if len(w.Itemtypes) != 2 {
-		t.Errorf("len(Itemtypes) = %d, want 2", len(w.Itemtypes))
+	if len(w.Itemtypes) != 3 {
+		t.Errorf("len(Itemtypes) = %d, want 3", len(w.Itemtypes))
 	}
-	wantItems := map[string]bool{"brass-token": true, "prefix": true}
+	wantItems := map[string]bool{"brass-token": true, "prefix": true, "jumper": true}
 	for _, it := range w.Itemtypes {
 		if !wantItems[it.ID] {
 			t.Errorf("unexpected itemtype %q", it.ID)
@@ -72,10 +72,11 @@ func TestSliceLoad(t *testing.T) {
 		}
 	}
 
-	// Expected cast and item ids (§1.4 + area 5, §1.8).
+	// Expected cast and item ids (§1.4 + area 5 §1.8 + area 6 §1.9).
 	wantChartypes := map[string]bool{
 		"factor": true, "road-tramp": true, "toll-taker": true,
 		"traceroute": true, "flapper": true,
+		"cage-hand": true, "hot-aisle-crawler": true,
 	}
 	for _, c := range w.Chartypes {
 		if !wantChartypes[c.ID] {
@@ -235,11 +236,13 @@ func TestSliceNumbers(t *testing.T) {
 		hp, damage, xp int
 		aggressive     bool
 	}{
-		"road-tramp": {hp: 10, damage: 2, xp: 6, aggressive: false},
-		"toll-taker": {hp: 16, damage: 4, xp: 14, aggressive: false},
-		"factor":     {hp: 0, damage: 0, xp: 0, aggressive: false}, // non-combatant, hp unspecified
-		"traceroute": {hp: 8, damage: 2, xp: 5, aggressive: false}, // §1.8 area 5
-		"flapper":    {hp: 18, damage: 5, xp: 16, aggressive: true},
+		"road-tramp":        {hp: 10, damage: 2, xp: 6, aggressive: false},
+		"toll-taker":        {hp: 16, damage: 4, xp: 14, aggressive: false},
+		"factor":            {hp: 0, damage: 0, xp: 0, aggressive: false}, // non-combatant, hp unspecified
+		"traceroute":        {hp: 8, damage: 2, xp: 5, aggressive: false}, // §1.8 area 5
+		"flapper":           {hp: 18, damage: 5, xp: 16, aggressive: true},
+		"cage-hand":         {hp: 12, damage: 3, xp: 8, aggressive: false}, // §1.9 area 6
+		"hot-aisle-crawler": {hp: 20, damage: 5, xp: 18, aggressive: true},
 	}
 	for id, n := range want {
 		c, ok := charts[id]
@@ -251,27 +254,34 @@ func TestSliceNumbers(t *testing.T) {
 				id, c.HP, c.Damage, c.XP, n.hp, n.damage, n.xp)
 		}
 		if c.Aggressive != n.aggressive {
-			t.Errorf("chartype %q: aggressive = %v, want %v (the flapper is the first aggressive chart)",
+			t.Errorf("chartype %q: aggressive = %v, want %v (the flapper and the hot-aisle crawler are the aggressive charts)",
 				id, c.Aggressive, n.aggressive)
 		}
 	}
 
-	// Schedule: the slice's four charts are stationary; the traceroute
-	// patrols the §1.8 pair (the one deliberate scheduled chart).
-	for _, id := range []string{"factor", "road-tramp", "toll-taker", "flapper"} {
+	// Schedule: the stationary charts carry none; the traceroute and
+	// the cage hand patrol their §1.8 / §1.9 pairs.
+	for _, id := range []string{"factor", "road-tramp", "toll-taker", "flapper", "hot-aisle-crawler"} {
 		if c, ok := charts[id]; !ok {
 			t.Fatalf("chartype %q missing", id)
 		} else if len(c.Schedule) != 0 {
 			t.Errorf("chartype %q: Schedule = %v, stationary charts carry none", id, c.Schedule)
 		}
 	}
-	if c, ok := charts["traceroute"]; !ok {
-		t.Fatal("chartype \"traceroute\" missing")
-	} else if len(c.Schedule) != 2 || c.Schedule[0] != "routing-table" || c.Schedule[1] != "next-hop" {
-		t.Errorf("traceroute Schedule = %v, want [routing-table next-hop] (§1.8)", c.Schedule)
+	for id, wantPair := range map[string][]string{
+		"traceroute": {"routing-table", "next-hop"},
+		"cage-hand":  {"cage-row", "cold-aisle"},
+	} {
+		c, ok := charts[id]
+		if !ok {
+			t.Fatalf("chartype %q missing", id)
+		}
+		if len(c.Schedule) != 2 || c.Schedule[0] != wantPair[0] || c.Schedule[1] != wantPair[1] {
+			t.Errorf("chartype %q: Schedule = %v, want %v", id, c.Schedule, wantPair)
+		}
 	}
 
-	wantItemValues := map[string]int{"brass-token": 5, "prefix": 8}
+	wantItemValues := map[string]int{"brass-token": 5, "prefix": 8, "jumper": 10}
 	if len(w.Itemtypes) != len(wantItemValues) {
 		t.Fatalf("itemtypes = %+v, want %d wares", w.Itemtypes, len(wantItemValues))
 	}
@@ -284,9 +294,21 @@ func TestSliceNumbers(t *testing.T) {
 	}
 
 	// Authored-shape checks on the raw JSON: factor's zero combat stats
-	// are explicit keys; "schedule" appears only on the traceroute and
-	// carries the §1.8 pair; realm-less rooms omit "realm" (§1.7).
+	// are explicit keys; "schedule" appears only on the two patrollers
+	// and carries its pair; "aggressive" is present on every chart and
+	// true only on the flapper and the hot-aisle crawler; "drops"
+	// appears only on the three dropping charts with exactly their
+	// slugs; realm-less rooms omit "realm" (§1.7).
 	rawCharts := readJSONArray(t, filepath.Join(contentDir, "chartypes.json"))
+	wantDrops := map[string][]string{
+		"toll-taker":        {"brass-token"},
+		"flapper":           {"prefix"},
+		"hot-aisle-crawler": {"jumper"},
+	}
+	wantSchedules := map[string][]string{
+		"traceroute": {"routing-table", "next-hop"},
+		"cage-hand":  {"cage-row", "cold-aisle"},
+	}
 	for _, entry := range rawCharts {
 		id := rawString(entry, "id")
 		if id == "factor" {
@@ -298,19 +320,44 @@ func TestSliceNumbers(t *testing.T) {
 			}
 		}
 		_, hasSchedule := entry["schedule"]
-		if id == "traceroute" {
+		if want, ok := wantSchedules[id]; !ok {
+			if hasSchedule {
+				t.Errorf("chartype %q: \"schedule\" key present, must be omitted when empty", id)
+			}
+		} else {
 			if !hasSchedule {
-				t.Error("traceroute: \"schedule\" key missing")
+				t.Errorf("%s: \"schedule\" key missing", id)
 				continue
 			}
 			var sched []string
 			if err := json.Unmarshal(entry["schedule"], &sched); err != nil {
-				t.Errorf("traceroute: schedule decode: %v", err)
-			} else if len(sched) != 2 || sched[0] != "routing-table" || sched[1] != "next-hop" {
-				t.Errorf("traceroute: schedule = %v, want [routing-table next-hop]", sched)
+				t.Errorf("%s: schedule decode: %v", id, err)
+			} else if len(sched) != 2 || sched[0] != want[0] || sched[1] != want[1] {
+				t.Errorf("%s: schedule = %v, want %v", id, sched, want)
 			}
-		} else if hasSchedule {
-			t.Errorf("chartype %q: \"schedule\" key present, must be omitted when empty", id)
+		}
+		agg, hasAggressive := entry["aggressive"]
+		if !hasAggressive {
+			t.Errorf("%s: \"aggressive\" key missing from JSON", id)
+		} else {
+			var v bool
+			if err := json.Unmarshal(agg, &v); err != nil {
+				t.Errorf("%s: aggressive decode: %v", id, err)
+			} else if v != (id == "flapper" || id == "hot-aisle-crawler") {
+				t.Errorf("%s: aggressive = %v, want %v in raw JSON", id, v, id == "flapper" || id == "hot-aisle-crawler")
+			}
+		}
+		drops, hasDrops := entry["drops"]
+		wantDrop, expectDrops := wantDrops[id]
+		if hasDrops != expectDrops {
+			t.Errorf("%s: \"drops\" key present = %v, want %v", id, hasDrops, expectDrops)
+		} else if hasDrops {
+			var got []string
+			if err := json.Unmarshal(drops, &got); err != nil {
+				t.Errorf("%s: drops decode: %v", id, err)
+			} else if len(got) != 1 || got[0] != wantDrop[0] {
+				t.Errorf("%s: drops = %v, want %v", id, got, wantDrop)
+			}
 		}
 	}
 
@@ -359,11 +406,13 @@ func TestSliceChartypePlacement(t *testing.T) {
 		room    string
 		respawn int
 	}{
-		"factor":     {room: "exchange", respawn: 0},
-		"road-tramp": {room: "spur", respawn: 60},
-		"toll-taker": {room: "cut", respawn: 60},
-		"traceroute": {room: "routing-table", respawn: 60}, // §1.8: spawn starts the patrol loop
-		"flapper":    {room: "leak", respawn: 60},
+		"factor":            {room: "exchange", respawn: 0},
+		"road-tramp":        {room: "spur", respawn: 60},
+		"toll-taker":        {room: "cut", respawn: 60},
+		"traceroute":        {room: "routing-table", respawn: 60}, // §1.8: spawn starts the patrol loop
+		"flapper":           {room: "leak", respawn: 60},
+		"cage-hand":         {room: "cage-row", respawn: 60}, // §1.9: spawn starts the patrol loop
+		"hot-aisle-crawler": {room: "rack", respawn: 60},
 	}
 	for id, exp := range want {
 		c, ok := byID[id]
@@ -379,9 +428,10 @@ func TestSliceChartypePlacement(t *testing.T) {
 	}
 
 	// Authored shape: factor carries no respawn key; every placed mob
-	// carries respawn 60; only the traceroute carries schedule (§1.7,
-	// §1.8).
+	// carries respawn 60; only the two patrollers carry schedule
+	// (§1.7, §1.8, §1.9).
 	raw := readJSONArray(t, filepath.Join(contentDir, "chartypes.json"))
+	wantSchedules := map[string]bool{"traceroute": true, "cage-hand": true}
 	for _, entry := range raw {
 		id := rawString(entry, "id")
 		_, hasRespawn := entry["respawn"]
@@ -393,15 +443,15 @@ func TestSliceChartypePlacement(t *testing.T) {
 			if r := rawString(entry, "room"); r != "exchange" {
 				t.Errorf("factor: room = %q, want exchange", r)
 			}
-		case "road-tramp", "toll-taker", "traceroute", "flapper":
+		case "road-tramp", "toll-taker", "traceroute", "flapper", "cage-hand", "hot-aisle-crawler":
 			if !hasRespawn {
 				t.Errorf("%s: \"respawn\" key missing", id)
 			}
 		}
 		_, hasSchedule := entry["schedule"]
-		if id == "traceroute" {
+		if wantSchedules[id] {
 			if !hasSchedule {
-				t.Error("traceroute: \"schedule\" key missing")
+				t.Errorf("%s: \"schedule\" key missing", id)
 			}
 		} else if hasSchedule {
 			t.Errorf("%s: \"schedule\" key present, must be omitted when empty", id)

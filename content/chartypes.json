@@ -54,5 +54,29 @@
     "respawn": 60,
     "drops": ["prefix"],
     "aggressive": true
+  },
+  {
+    "id": "cage-hand",
+    "name": "a cage hand",
+    "description": "A cage hand working the row. Patrols the Cage Row and the Cold Aisle. Does not fight.",
+    "hp": 12,
+    "damage": 3,
+    "xp": 8,
+    "room": "cage-row",
+    "respawn": 60,
+    "aggressive": false,
+    "schedule": ["cage-row", "cold-aisle"]
+  },
+  {
+    "id": "hot-aisle-crawler",
+    "name": "a hot-aisle crawler",
+    "description": "A crawler that keeps to the hot side of the rack. Holds The Rack. Drops a jumper.",
+    "hp": 20,
+    "damage": 5,
+    "xp": 18,
+    "room": "rack",
+    "respawn": 60,
+    "drops": ["jumper"],
+    "aggressive": true
   }
 ]

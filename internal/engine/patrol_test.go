@@ -2,8 +2,8 @@ package engine
 
 // §4.15.2 patrol tests: a scheduled chart steps one room per 100
 // ticks along its loop (announced exits only), emits the player-move
-// event pair, skips when dead, stays put on an empty schedule, and
-// survives a restart from state.json.
+// event pair, skips when dead or engaged, stays put on an empty
+// schedule, and survives a restart from state.json.
 
 import (
 	"testing"
@@ -127,6 +127,55 @@ func TestPatrolEmptyScheduleStaysPut(t *testing.T) {
 	}
 	if got := e.st.Characters["npc-road-tramp"].Room; got != "spur" {
 		t.Errorf("road-tramp room = %q, want spur", got)
+	}
+}
+
+// An engaged chart skips its patrol step (task 043): a fighting mob
+// does not walk away mid-fight. The skip is per-tick — once the
+// engagement ends, the next cadence step walks the loop as usual,
+// which doubles as the unengaged-still-steps confirmation.
+func TestPatrolSkipsEngagedCharts(t *testing.T) {
+	world := patrolWorld()
+	e := New(testState(), world, event.New(), nil, 1)
+
+	// Open the fight the way sight/startCombat would (fightRound
+	// checks no rooms, so the pair's locations do not matter).
+	if opened := e.startCombat("npc-patrolman", "ch_aaa"); len(opened) == 0 {
+		t.Fatal("startCombat opened no engagement")
+	}
+
+	// Cadence tick 100: the fight is open — no step, no move events
+	// (the round that comes due fires; its combat.* events are not
+	// moves).
+	e.st.Tick = 100
+	if err := e.Step(); err != nil {
+		t.Fatalf("Step(100): %v", err)
+	}
+	if got := e.st.Characters["npc-patrolman"].Room; got != "exchange" {
+		t.Errorf("room = %q, want exchange (engaged chart holds position)", got)
+	}
+	if n := len(eventsOf(e.log, event.TypeRoomLeft)); n != 0 {
+		t.Errorf("room.left events = %d, want 0 (engaged chart did not step)", n)
+	}
+	if n := len(eventsOf(e.log, event.TypeRoomEntered)); n != 0 {
+		t.Errorf("room.entered events = %d, want 0", n)
+	}
+
+	// The fight ends (combat.ended clears the engagement): the next
+	// cadence tick steps the loop — unengaged behaviour unchanged.
+	e.combat = nil
+	e.st.Tick = 199
+	if err := e.Step(); err != nil {
+		t.Fatalf("Step(199): %v", err)
+	}
+	if got := e.st.Characters["npc-patrolman"].Room; got != "exchange" {
+		t.Fatalf("room at tick 199 = %q, want exchange (no cadence yet)", got)
+	}
+	if err := e.Step(); err != nil { // tick 200
+		t.Fatalf("Step(200): %v", err)
+	}
+	if got := e.st.Characters["npc-patrolman"].Room; got != "gate" {
+		t.Errorf("room after the fight = %q, want gate (unengaged patrol steps)", got)
 	}
 }
 

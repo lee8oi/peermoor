@@ -67,9 +67,10 @@
     "id": "cut",
     "name": "The Cut",
     "kind": "wild",
-    "description": "You stand in the cut where the cable was broken. The severed ends are taped off. The Local Loop lies west.",
+    "description": "You stand in the cut where the cable was broken. The severed ends are taped off. The Local Loop lies west. The run continues east to the Patch Panel.",
     "exits": [
-      { "direction": "west", "target": "loop", "state": "announced" }
+      { "direction": "west", "target": "loop", "state": "announced" },
+      { "direction": "east", "target": "patch-panel", "state": "announced" }
     ]
   },
   {
@@ -109,6 +110,55 @@
     "description": "You stand at the blackhole, where traffic goes in and nothing comes out. The Next Hop lies south.",
     "exits": [
       { "direction": "south", "target": "next-hop", "state": "announced" }
+    ]
+  },
+  {
+    "id": "patch-panel",
+    "name": "The Patch Panel",
+    "kind": "route",
+    "description": "You stand at the patch panel, where the run from the Cut lands and is jumpered on. The Cut lies west. The Cage Row lies east.",
+    "exits": [
+      { "direction": "west", "target": "cut", "state": "announced" },
+      { "direction": "east", "target": "cage-row", "state": "announced" }
+    ]
+  },
+  {
+    "id": "cage-row",
+    "name": "The Cage Row",
+    "kind": "route",
+    "description": "You stand in the cage row, the spine of the hall with cages down both sides. The Patch Panel lies west. The Cold Aisle lies north. The PDU lies south.",
+    "exits": [
+      { "direction": "west", "target": "patch-panel", "state": "announced" },
+      { "direction": "north", "target": "cold-aisle", "state": "announced" },
+      { "direction": "south", "target": "pdu", "state": "announced" }
+    ]
+  },
+  {
+    "id": "cold-aisle",
+    "name": "The Cold Aisle",
+    "kind": "route",
+    "description": "You stand in the cold aisle, the walkway on the cool side of the racks. The Cage Row lies south. The Rack lies north.",
+    "exits": [
+      { "direction": "south", "target": "cage-row", "state": "announced" },
+      { "direction": "north", "target": "rack", "state": "announced" }
+    ]
+  },
+  {
+    "id": "rack",
+    "name": "The Rack",
+    "kind": "wild",
+    "description": "You stand at the rack, one cabinet at the end of the row. The Cold Aisle lies south.",
+    "exits": [
+      { "direction": "south", "target": "cold-aisle", "state": "announced" }
+    ]
+  },
+  {
+    "id": "pdu",
+    "name": "The PDU",
+    "kind": "wild",
+    "description": "You stand at the PDU, the power strip that feeds the row. The Cage Row lies north.",
+    "exits": [
+      { "direction": "north", "target": "cage-row", "state": "announced" }
     ]
   }
 ]
