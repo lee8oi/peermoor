@@ -133,6 +133,40 @@ cable yard, a cable cut. The Cut is where the run was cut, so the mob
 there taps what still passes. Alternatives: the throttler for the mob; a
 brass block for the item (an address block); keep the brass token.
 
+## Area 5 — the routing table (routing-table, next-hop, leak, blackhole)
+
+**Status: ACCEPTED by the owner 2026-12-26.** Owner picked
+area 5 from the expansion ladder. Layer: the control plane — what a
+router keeps in order to forward: the routing table itself, the next hop,
+a route leak, a blackhole route, a prefix, a flapper.
+
+Words the layer owns: routing table, next hop, prefix, metric, route
+leak, blackhole, flapper, traceroute, default route, blackhole route.
+
+| slot | now | proposed | the reading |
+|------|-----|----------|-------------|
+| room (join) | — | **The Routing Table** (`routing-table`) | where the routes are kept; joins the Trunk north |
+| room | — | **The Next Hop** (`next-hop`) | the next hop on the path |
+| room | — | **The Leak** (`leak`) | a route leak, a route that escaped its scope |
+| room | — | **The Blackhole** (`blackhole`) | a blackhole route: traffic goes in, nothing comes out |
+| mob (patrol) | — | **a traceroute** (`traceroute`) | a traceroute that walks the path in order; not aggressive |
+| mob (aggressive) | — | **a flapper** (`flapper`) | a route that keeps appearing and disappearing; attacks on sight |
+| item | — | **a prefix** (`prefix`) | an advertised prefix; dropped by the flapper, value 8 marks |
+
+Why it fits: the routing table is the control plane no existing area
+uses (the Trunk is plant, the Stub is a dead end, the loop is access
+plant, the peering floor is civic). A traceroute is a walk along the
+path — it patrols routing-table ↔ next-hop in path order. A flapper is
+the classic unstable route — it attacks on sight at the Blackhole, the
+colony's first deliberately aggressive chart (§4.15 `aggressive`).
+"The Null Route" (the ladder's area 9 name) is NOT used here: the dead
+end is **the Blackhole** instead, so the two names do not collide.
+
+Alternatives considered: "The Default Route" for the join room (accurate
+but longer; the Routing Table reads better as a place); "a leak" for the
+aggressive mob (already a room); "a route" for the item (a prefix is the
+thing that is advertised and dropped).
+
 ## What stays the same on any pick
 
 - Room, chartype and itemtype ids (slugs are permanent, §1.3); the map
