@@ -9,7 +9,8 @@
     "id": "prefix",
     "name": "a prefix",
     "description": "A prefix from the Leak. The broker buys it.",
-    "value": 8
+    "value": 8,
+    "price": 16
   },
   {
     "id": "jumper",

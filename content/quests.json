@@ -1,1 +1,13 @@
-[]
+[
+  {
+    "id": "trace-the-route",
+    "name": "Trace the Route",
+    "giver": "traceroute",
+    "steps": [
+      { "kind": "goto", "target": "blackhole" },
+      { "kind": "kill", "target": "flapper" },
+      { "kind": "acquire", "target": "prefix" }
+    ],
+    "reward": { "marks": 20 }
+  }
+]

@@ -41,7 +41,13 @@
     "room": "routing-table",
     "respawn": 60,
     "aggressive": false,
-    "schedule": ["routing-table", "next-hop"]
+    "schedule": ["routing-table", "next-hop"],
+    "dialogue": [
+      {
+        "keywords": ["commission", "job"],
+        "response": "Walk the path north through the Next Hop to the Blackhole, break the flapper at the Leak, and bring back a prefix. That is the commission."
+      }
+    ]
   },
   {
     "id": "flapper",

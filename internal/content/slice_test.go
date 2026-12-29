@@ -565,17 +565,26 @@ func TestLoadExitStateDefaultsToAnnounced(t *testing.T) {
 	}
 }
 
-// D5 §7.5 rule 9: the shipped slice is silent — no chartype carries
-// ambient or dialogue (both fields stay absent, so an old
-// chartypes.json loads unchanged too).
+// A5.8 owner pick ("adopt as listed", output section 2026-12-29):
+// the shipped slice stays ambient-silent everywhere, and dialogue
+// ships only where the adopted row named it — the quest giver
+// (A5.9 landed traceroute dialogue as the D5 accept channel). The
+// exemption is data-derived, not hardcoded: a chartype may carry
+// dialogue only if some quest in the shipped quests.json declares it
+// as giver. D5 §7.5 rule 9's "slice is silent" wording amendment
+// rides A5.10 — the owner pick is the current authority.
 func TestSliceChartypesSilent(t *testing.T) {
 	w := loadWorld(t)
+	givers := make(map[string]bool, len(w.Quests))
+	for _, q := range w.Quests {
+		givers[q.Giver] = true
+	}
 	for _, c := range w.Chartypes {
 		if c.Ambient != nil {
 			t.Errorf("chartype %q ships an ambient block", c.ID)
 		}
-		if c.Dialogue != nil {
-			t.Errorf("chartype %q ships dialogue", c.ID)
+		if c.Dialogue != nil && !givers[c.ID] {
+			t.Errorf("chartype %q ships dialogue but is not a quest giver", c.ID)
 		}
 	}
 }
@@ -680,12 +689,38 @@ func TestValidateChannelPins(t *testing.T) {
 	}
 }
 
-// Q3b §7.1: the shipped slice carries an empty quests.json — the
-// sixth file exists, decodes, and contributes no rows.
-func TestSliceQuestsEmpty(t *testing.T) {
+// A5.8 owner pick ("adopt as listed", output section 2026-12-29):
+// the shipped slice carries exactly the adopted exercise-quests row
+// (A5.9 wrote it per the A5.8 spec) — not an empty quests.json. The
+// Q3b §7.1 "empty quests.json" statement amendment rides A5.10 —
+// the owner pick is the current authority.
+func TestSliceQuestsAdopted(t *testing.T) {
 	w := loadWorld(t)
-	if len(w.Quests) != 0 {
-		t.Errorf("len(Quests) = %d (%+v), slice ships []", len(w.Quests), w.Quests)
+	if len(w.Quests) != 1 {
+		t.Fatalf("len(Quests) = %d (%+v), want exactly the one A5.8-adopted row", len(w.Quests), w.Quests)
+	}
+	q := w.Quests[0]
+	if q.ID != "trace-the-route" || q.Giver != "traceroute" {
+		t.Errorf("quest = id %q giver %q, want trace-the-route / traceroute (A5.8 row)", q.ID, q.Giver)
+	}
+	wantSteps := []QuestStep{
+		{Kind: StepGoto, Target: "blackhole"},
+		{Kind: StepKill, Target: "flapper"},
+		{Kind: StepAcquire, Target: "prefix"},
+	}
+	if len(q.Steps) != len(wantSteps) {
+		t.Fatalf("steps = %d (%+v), want the three A5.8 steps", len(q.Steps), q.Steps)
+	}
+	for i, want := range wantSteps {
+		if q.Steps[i] != want {
+			t.Errorf("step[%d] = %+v, want %+v", i, q.Steps[i], want)
+		}
+	}
+	if q.Reward == nil || q.Reward.Marks != 20 {
+		t.Errorf("reward = %+v, want marks 20 (A5.8 row)", q.Reward)
+	}
+	if q.Repeatable {
+		t.Errorf("repeatable = true, want false (A5.8 row default)")
 	}
 }
 

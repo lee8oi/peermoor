@@ -5,12 +5,15 @@ package main
 // server on each transport — register, walk the slice (exchange →
 // gate → backbone → spur → loop → cut), fight both charts, gain XP,
 // sell the brass tag at the broker, read the looking glass — then the
-// routing table north of the Trunk (traceroute patrol arrival, the
-// leak's flapper ambush, the prefix drop and sale) — then the colo
-// east of the Cut (the cage hand's patrol, the rack's crawler
-// ambush, the jumper drop and sale) — then SIGTERM and check
-// state.json is consistent. A refusal fails the run unless the
-// design intends it (the safe-room attack refusal).
+// routing table north of the Trunk (the trace-the-route commission
+// accepted off the traceroute's dialogue keyword, its goto/kill/
+// acquire steps walked to completion and the 20-mark reward, then
+// the traceroute patrol arrival, the leak's flapper ambush, the
+// prefix drop and sale) — then the colo east of the Cut (the cage
+// hand's patrol, the rack's crawler ambush, the jumper drop and
+// sale) — then SIGTERM and check state.json is consistent. A refusal
+// fails the run unless the design intends it (the safe-room attack
+// refusal).
 
 import (
 	"encoding/json"
@@ -140,12 +143,14 @@ func findSliceChar(st *store.State, name string) *store.Character {
 
 // assertSliceState reloads state.json through the store loader (§4.3
 // fail-closed — a torn or inconsistent file refuses here) and checks
-// the script's residue: the killer home with XP 59 / level 3 / 23
+// the script's residue: the killer home with XP 59 / level 3 / 43
 // marks (the slice's 20, area 5's traceroute 5 + flapper 16, area
 // 6's crawler 18 — the XP pins every kill; 59 stops one short of the
-// level-4 threshold at 60). The run outlives every killed chart's
-// 60 s respawn except the last, so only the crawler — fallen seconds
-// ago — is checked dead; all three drops are gone, one notice
+// level-4 threshold at 60; marks carry the three sales — brass 5,
+// prefix 8, jumper 10 — plus trace-the-route's 20). The run
+// outlives every killed chart's 60 s respawn except the last, so
+// only the crawler — fallen seconds ago — is checked dead; all
+// three drops are gone, the quest sits completed, one notice
 // remains, and the 033 journal sits beside the file.
 func assertSliceState(t *testing.T, dataDir, charName, noticeText string) {
 	t.Helper()
@@ -178,8 +183,11 @@ func assertSliceState(t *testing.T, dataDir, charName, noticeText string) {
 	if killer.HP <= 0 || killer.HP > killer.MaxHP {
 		t.Errorf("HP = %d/%d, want a live character inside its max", killer.HP, killer.MaxHP)
 	}
-	if killer.Marks != 23 {
-		t.Errorf("marks = %d, want 23 (brass tag 5 + prefix 8 + jumper 10)", killer.Marks)
+	if killer.Marks != 43 {
+		t.Errorf("marks = %d, want 43 (brass tag 5 + prefix 8 + jumper 10 + trace-the-route 20)", killer.Marks)
+	}
+	if qs := killer.Quests["trace-the-route"]; qs == nil || qs.Status != store.QuestCompleted {
+		t.Errorf("quest trace-the-route = %+v, want completed (its 20 marks are inside the 43)", qs)
 	}
 	if killer.Dead || killer.Guest {
 		t.Errorf("dead=%v guest=%v, want a live player", killer.Dead, killer.Guest)
@@ -504,7 +512,10 @@ func (wc *sliceWS) walkToRoutingTable(t *testing.T) {
 
 // sliceArea5Text is the text leg through area 5 (owner decision
 // 2026-12-26): the join north of the Trunk, the traceroute's patrol,
-// the leak's ambush, the prefix home to the broker.
+// the leak's ambush, the prefix home to the broker — and, at its
+// head, the trace-the-route commission (D5): accepted off the
+// traceroute's dialogue keyword, walked goto → kill → acquire to the
+// completed state and the 20-mark reward (§9.2).
 //
 // Two races are scripted around, not through:
 //
@@ -521,6 +532,35 @@ func (wc *sliceWS) walkToRoutingTable(t *testing.T) {
 //     (bounded at four engagements).
 func sliceArea5Text(t *testing.T, tc *sliceText) {
 	tc.walkToRoutingTable(t)
+
+	// D5 accept (§9.2 lifecycle 2): the live arrival puts the
+	// giver in the room with a 10 s dwell; one keyword say draws
+	// the reply and the accept in the same tick, in emission order
+	// (say → reply → accept). The say must precede any attack —
+	// an engaged NPC never speaks.
+	tc.wait(t, "a traceroute arrives.", 30*time.Second)
+	tc.send(t, "say commission")
+	tc.wait(t, `You say, "commission"`, 10*time.Second)
+	tc.wait(t, `a traceroute says, "Walk the path north through the Next Hop to the Blackhole, break the flapper at the Leak, and bring back a prefix. That is the commission."`, 10*time.Second)
+	tc.wait(t, "You accept the commission: Trace the Route.", 10*time.Second)
+
+	// The goto step: north through the Next Hop to the Blackhole —
+	// room.entered fires the advance in the go's own event batch
+	// (after the You-go line, ahead of the §5.5 block), then the
+	// walk back to the routing table for the attack loop.
+	tc.send(t, "go north")
+	tc.wait(t, "You go north.", 10*time.Second)
+	tc.wait(t, "\r\n\r\nThe Next Hop", 10*time.Second)
+	tc.send(t, "go north")
+	tc.wait(t, "You go north.", 10*time.Second)
+	tc.wait(t, "You advance Trace the Route to step 2.", 10*time.Second)
+	tc.wait(t, "\r\n\r\nThe Blackhole", 10*time.Second)
+	tc.send(t, "go south")
+	tc.wait(t, "You go south.", 10*time.Second)
+	tc.wait(t, "\r\n\r\nThe Next Hop", 10*time.Second)
+	tc.send(t, "go south")
+	tc.wait(t, "You go south.", 10*time.Second)
+	tc.wait(t, "\r\n\r\nThe Routing Table", 10*time.Second)
 
 	for attempt := 0; ; attempt++ {
 		if attempt >= 4 {
@@ -559,8 +599,20 @@ func sliceArea5Text(t *testing.T, tc *sliceText) {
 	tc.wait(t, "You gain 16 XP. (total 41)", 10*time.Second)
 	tc.wait(t, "You reach level 3.", 10*time.Second)
 	tc.wait(t, "You drop a prefix.", 10*time.Second)
+	// The kill step's advance rides the killing-blow round after
+	// the drop (§4.14.1–2 emission order), never on a lost retry.
+	tc.wait(t, "You advance Trace the Route to step 3.", 10*time.Second)
+
+	// marks before/after the reward: nothing has paid out since
+	// the brass sale (5); the get mutates the pack, the acquire
+	// step fires live and pays 20 on the completing transition.
+	tc.send(t, "status")
+	tc.wait(t, "XP 41/60 — 5 marks", 10*time.Second)
 	tc.send(t, "get prefix")
 	tc.wait(t, "You pick up a prefix.", 10*time.Second)
+	tc.wait(t, "You complete Trace the Route. (+20 marks)", 10*time.Second)
+	tc.send(t, "status")
+	tc.wait(t, "XP 41/60 — 25 marks", 10*time.Second)
 
 	// leak → join → Trunk → gate → exchange; the prefix sells for 8
 	// and the catalog line carries both wares.
@@ -583,11 +635,35 @@ func sliceArea5Text(t *testing.T, tc *sliceText) {
 	tc.wait(t, "The broker buys: a brass tag (5 marks), a prefix (8 marks), a jumper (10 marks).", 10*time.Second)
 	tc.send(t, "status")
 	tc.wait(t, "XP 41/60", 10*time.Second)
+	tc.wait(t, "— 33 marks", 10*time.Second) // 5 + prefix 8 + reward 20
 }
 
 // sliceArea5WS is the WebSocket twin of sliceArea5Text.
 func sliceArea5WS(t *testing.T, wc *sliceWS) {
 	wc.walkToRoutingTable(t)
+
+	// D5 accept twin: live arrival, keyword say, reply + accept in
+	// one tick's emission order; the say precedes any attack.
+	wc.waitLine(t, "a traceroute arrives.", 30*time.Second)
+	wc.sendInput(t, "say commission")
+	wc.waitLine(t, `You say, "commission"`, 10*time.Second)
+	wc.waitLine(t, `a traceroute says, "Walk the path north through the Next Hop to the Blackhole, break the flapper at the Leak, and bring back a prefix. That is the commission."`, 10*time.Second)
+	wc.waitLine(t, "You accept the commission: Trace the Route.", 10*time.Second)
+
+	// The goto step, text twin: You-go → advance → §5.5 block.
+	wc.sendInput(t, "go north")
+	wc.waitLine(t, "You go north.", 10*time.Second)
+	wc.waitLine(t, "\n\nThe Next Hop", 10*time.Second)
+	wc.sendInput(t, "go north")
+	wc.waitLine(t, "You go north.", 10*time.Second)
+	wc.waitLine(t, "You advance Trace the Route to step 2.", 10*time.Second)
+	wc.waitLine(t, "\n\nThe Blackhole", 10*time.Second)
+	wc.sendInput(t, "go south")
+	wc.waitLine(t, "You go south.", 10*time.Second)
+	wc.waitLine(t, "\n\nThe Next Hop", 10*time.Second)
+	wc.sendInput(t, "go south")
+	wc.waitLine(t, "You go south.", 10*time.Second)
+	wc.waitLine(t, "\n\nThe Routing Table", 10*time.Second)
 
 	for attempt := 0; ; attempt++ {
 		if attempt >= 4 {
@@ -626,8 +702,19 @@ func sliceArea5WS(t *testing.T, wc *sliceWS) {
 	wc.waitLine(t, "You gain 16 XP. (total 41)", 10*time.Second)
 	wc.waitLine(t, "You reach level 3.", 10*time.Second)
 	wc.waitLine(t, "You drop a prefix.", 10*time.Second)
+	// The kill step's advance rides the killing-blow round after
+	// the drop (§4.14.1–2 emission order), never on a lost retry.
+	wc.waitLine(t, "You advance Trace the Route to step 3.", 10*time.Second)
+
+	// marks before/after the reward (text twin): 5 → 25 on the
+	// acquire fire, 33 once the prefix sells.
+	wc.sendInput(t, "status")
+	wc.waitLine(t, "XP 41/60 — 5 marks", 10*time.Second)
 	wc.sendInput(t, "get prefix")
 	wc.waitLine(t, "You pick up a prefix.", 10*time.Second)
+	wc.waitLine(t, "You complete Trace the Route. (+20 marks)", 10*time.Second)
+	wc.sendInput(t, "status")
+	wc.waitLine(t, "XP 41/60 — 25 marks", 10*time.Second)
 
 	wc.sendInput(t, "go east")
 	wc.waitLine(t, "You go east.", 10*time.Second)
@@ -648,6 +735,7 @@ func sliceArea5WS(t *testing.T, wc *sliceWS) {
 	wc.waitLine(t, "The broker buys: a brass tag (5 marks), a prefix (8 marks), a jumper (10 marks).", 10*time.Second)
 	wc.sendInput(t, "status")
 	wc.waitLine(t, "XP 41/60", 10*time.Second)
+	wc.waitLine(t, "— 33 marks", 10*time.Second) // 5 + prefix 8 + reward 20
 }
 
 // --- area 6 (§1.9): the colo ------------------------------------------------
