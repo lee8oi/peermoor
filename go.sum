@@ -1,2 +1,4 @@
+github.com/lee8oi/websockets v0.4.0 h1:Lobh3N278z40TocuhqrlbOm44lIpsZRokATQHSu2lL8=
+github.com/lee8oi/websockets v0.4.0/go.mod h1:210w04CjtGIej7wKFZUxCXQjVWVTs8GHxrQCM3yXtm8=
 golang.org/x/crypto v0.61.0 h1:+NM0C+V6ik1W6g+IfnOCluS/oMe9xRcsUPWL5QRmLqU=
 golang.org/x/crypto v0.61.0/go.mod h1:TGXmdml0XUWQoOrnHpTCpkjJrNiVRC+uPNmK7V7E5Zs=

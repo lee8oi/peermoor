@@ -34,6 +34,9 @@ type Snapshot struct {
 	// Itemtypes copies the content item templates so item display
 	// names resolve from the snapshot alone (render view, §5.4).
 	Itemtypes []content.Itemtype
+	// Channels copies the content channels so channel display names
+	// resolve from the snapshot alone (D10b channel.spoken lines).
+	Channels []content.Channel
 	// Bindings is the account → character binding table (§4.12.1),
 	// copied from the live state under its account lock: canonical
 	// account name → charID; "" = the account has no character yet.
@@ -50,6 +53,7 @@ func BuildSnapshot(st *store.State, world *content.World) *Snapshot {
 		Notices:    []store.Notice{},
 		Rooms:      map[string]content.Room{},
 		Itemtypes:  []content.Itemtype{},
+		Channels:   []content.Channel{},
 		Bindings:   map[string]string{},
 	}
 	if st != nil {
@@ -74,6 +78,7 @@ func BuildSnapshot(st *store.State, world *content.World) *Snapshot {
 			s.Rooms[r.ID] = rc
 		}
 		s.Itemtypes = append(s.Itemtypes, world.Itemtypes...)
+		s.Channels = append(s.Channels, world.Channels...)
 	}
 	return s
 }
@@ -143,7 +148,7 @@ func (v renderView) Characters(slug string) []render.Character {
 	var out []render.Character
 	for _, c := range v.snap.Characters {
 		if c.Room == slug && !c.Dead {
-			out = append(out, render.Character{ID: c.ID, Name: c.Name})
+			out = append(out, render.Character{ID: c.ID, Name: c.Name, Sdesc: c.Sdesc})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
@@ -154,6 +159,15 @@ func (v renderView) ItemtypeName(slug string) (string, bool) {
 	for _, it := range v.snap.Itemtypes {
 		if it.ID == slug {
 			return it.Name, true
+		}
+	}
+	return "", false
+}
+
+func (v renderView) ChannelName(id string) (string, bool) {
+	for _, ch := range v.snap.Channels {
+		if ch.ID == id {
+			return ch.Name, true
 		}
 	}
 	return "", false

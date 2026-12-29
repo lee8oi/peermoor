@@ -1,13 +1,18 @@
 package render
 
-import "sort"
+import (
+	"sort"
+	"strings"
+)
 
 // Character is a character present in a room as the snapshot reports
-// it: instance id and lowercase display name, in the snapshot's order
-// (the engine supplies name order and excludes the dead, §5.5).
+// it: instance id, display name and D12 sdesc ("" = none), in the
+// snapshot's order (the engine excludes the dead and orders by name;
+// the Also here line re-sorts by listed form, §5.5).
 type Character struct {
-	ID   string
-	Name string
+	ID    string
+	Name  string
+	Sdesc string // D12 §3.12: short description, "" = none
 }
 
 // Snapshot is the minimal read-only world view the renderer needs
@@ -17,7 +22,8 @@ type Character struct {
 // Contracts: Room reports announced exits only, in any order (the
 // renderer sorts them N,S,E,W); Ground is the room's ground in ground
 // order; Characters is the room's inhabitants in the snapshot's order
-// (the engine sorts by name and excludes the dead, §5.5).
+// (the engine sorts by name and excludes the dead; the Also here line
+// sorts the listed forms CI, §5.5).
 type Snapshot interface {
 	// Room returns the display name, authored description and the
 	// announced exit directions of a room.
@@ -29,13 +35,19 @@ type Snapshot interface {
 	Characters(slug string) []Character
 	// ItemtypeName resolves an itemtype slug to its display name.
 	ItemtypeName(slug string) (string, bool)
+	// ChannelName resolves a content channel id to its display name
+	// (D10b channel.spoken lines).
+	ChannelName(id string) (string, bool)
 }
 
 // RoomBlock renders the §5.5 description block: room name,
 // description, then — only when present — a blank line and the Exits,
 // You see and Also here lines. Exits are listed in the fixed order
 // north, south, east, west; sections with no content are omitted,
-// including the blank line when no section follows.
+// including the blank line when no section follows. Also here lists
+// each character by listed form (sdesc when set, else display name)
+// in listed-form order — sorted case-insensitively by that string
+// (D12 §3.12).
 func RoomBlock(snap Snapshot, roomSlug string, obs Observer) []string {
 	name, desc, exits, ok := snap.Room(roomSlug)
 	if !ok {
@@ -55,8 +67,22 @@ func RoomBlock(snap Snapshot, roomSlug string, obs Observer) []string {
 		if sameObserver(c, obs) {
 			continue
 		}
-		others = append(others, c.Name)
+		// D12 §5.5 listed form: sdesc when set, else display name.
+		if c.Sdesc != "" {
+			others = append(others, c.Sdesc)
+		} else {
+			others = append(others, c.Name)
+		}
 	}
+	// §5.5 listed-form order: case-insensitive on the listed form;
+	// the raw-string tiebreak keeps equal-CI entries deterministic.
+	sort.Slice(others, func(i, j int) bool {
+		li, lj := strings.ToLower(others[i]), strings.ToLower(others[j])
+		if li != lj {
+			return li < lj
+		}
+		return others[i] < others[j]
+	})
 	if len(others) > 0 {
 		body = append(body, "Also here: "+join(others)+".")
 	}

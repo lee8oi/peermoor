@@ -73,6 +73,23 @@ func TestRoomBlockOthersArrivalOrder(t *testing.T) {
 	}
 }
 
+// D12 §5.5: Also here lists each character by listed form — the sdesc
+// when set, else the display name — sorted case-insensitively by that
+// string (not by name order).
+func TestRoomBlockListedFormOrder(t *testing.T) {
+	got := RoomBlock(listedSnap{}, "room", Observer{Name: "observer"})
+	var also string
+	for _, l := range got {
+		if strings.HasPrefix(l, "Also here:") {
+			also = l
+		}
+	}
+	want := "Also here: alice, apple seller, Big Man, tall clerk."
+	if also != want {
+		t.Errorf("got %q, want %q", also, want)
+	}
+}
+
 func TestRoomBlockUnknownRoom(t *testing.T) {
 	got := RoomBlock(stubSnap{}, "nowhere", Observer{})
 	if !reflect.DeepEqual(got, []string{"nowhere"}) {
@@ -95,6 +112,7 @@ func (bareSnap) Room(slug string) (string, string, []string, bool) {
 func (bareSnap) Ground(string) []string             { return nil }
 func (bareSnap) Characters(string) []Character      { return nil }
 func (bareSnap) ItemtypeName(string) (string, bool) { return "", false }
+func (bareSnap) ChannelName(string) (string, bool)  { return "", false }
 
 // arrivalSnap: three characters, arrival order first, second, third.
 type arrivalSnap struct{}
@@ -111,3 +129,23 @@ func (arrivalSnap) Characters(string) []Character {
 	}
 }
 func (arrivalSnap) ItemtypeName(string) (string, bool) { return "", false }
+func (arrivalSnap) ChannelName(string) (string, bool)  { return "", false }
+
+// listedSnap: D12 fixture — sdesc characters mixed with name-only
+// characters, arrival order deliberately not the listed-form order.
+type listedSnap struct{}
+
+func (listedSnap) Room(string) (string, string, []string, bool) {
+	return "A Room", "Describe it.", nil, true
+}
+func (listedSnap) Ground(string) []string { return nil }
+func (listedSnap) Characters(string) []Character {
+	return []Character{
+		{ID: "c-1", Name: "zoe", Sdesc: "tall clerk"},
+		{ID: "c-2", Name: "alice"}, // no sdesc → display name
+		{ID: "c-3", Name: "bob", Sdesc: "Big Man"},
+		{ID: "c-4", Name: "carol", Sdesc: "apple seller"},
+	}
+}
+func (listedSnap) ItemtypeName(string) (string, bool) { return "", false }
+func (listedSnap) ChannelName(string) (string, bool)  { return "", false }

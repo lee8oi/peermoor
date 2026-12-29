@@ -82,7 +82,6 @@ func TestParseArityRefusals(t *testing.T) {
 		line string
 		want string
 	}{
-		{"look around", RefusalNoArg},        // none + extra
 		{"inventory now", RefusalNoArg},      // none + extra
 		{"go", RefusalWord},                  // word missing
 		{"go north south", RefusalExtraWord}, // word extra
@@ -113,6 +112,208 @@ func TestParseTextKeepsRestVerbatim(t *testing.T) {
 	if ref != nil || p.Text != "posted at six" {
 		t.Errorf("notice parse = %+v, refusal %v", p, ref)
 	}
+}
+
+// D1 §3.8: leading-character shorthands bind after trim, before the
+// first-word lookup; remainder verbatim, no closing quote stripped.
+func TestParseLeadingShorthands(t *testing.T) {
+	cases := []struct {
+		line  string
+		verb  string
+		text  string
+		posed bool
+	}{
+		{`"hello there`, "say", "hello there", false},
+		{`:waves slowly`, "emote", "waves slowly", false},
+		{`;s hat`, "emote", "s hat", true},
+		// The remainder is verbatim: interior spaces and quotes
+		// survive, nothing is stripped from either end beyond the
+		// separator space after the character.
+		{`"say "hi" now`, "say", `say "hi" now`, false},
+		{`:  two spaces`, "emote", "two spaces", false},
+		{`;s hat   today`, "emote", "s hat   today", true},
+		// The shorthand wins over the first-word lookup: the line's
+		// first word is never looked up, so the text may carry any
+		// characters, including a verb name or a quote.
+		{`":quoted`, "say", `:quoted`, false},
+		{`"say this`, "say", "say this", false},
+	}
+	for _, tc := range cases {
+		p, ref := mustParse(t, tc.line, nil)
+		if ref != nil {
+			t.Errorf("Parse(%q): unexpected refusal %q", tc.line, ref.Text)
+			continue
+		}
+		if p.Verb.Name != tc.verb {
+			t.Errorf("Parse(%q) verb = %q, want %q", tc.line, p.Verb.Name, tc.verb)
+		}
+		if p.Text != tc.text {
+			t.Errorf("Parse(%q) text = %q, want %q", tc.line, p.Text, tc.text)
+		}
+		if p.Posed != tc.posed {
+			t.Errorf("Parse(%q) posed = %v, want %v", tc.line, p.Posed, tc.posed)
+		}
+	}
+}
+
+// A bare shorthand character, or whitespace only after it, is the
+// existing text refusal — no new wording (D1 §3.8).
+func TestParseShorthandEmptyRemainder(t *testing.T) {
+	for _, line := range []string{`"`, `:`, `;`, `"   `, ":\t", "; \n", `"` + "\r\n"} {
+		wantRefusal(t, line, nil, RefusalNoText)
+	}
+}
+
+// D1 §3.8: `roll` is a word verb with empty Targets, so the word is
+// optional by the §3.6 arity rule; extra words stay the parse-level
+// word refusal.
+func TestParseRollWordOptional(t *testing.T) {
+	p, ref := mustParse(t, "roll", nil)
+	if ref != nil {
+		t.Fatalf("Parse(roll): unexpected refusal %q", ref.Text)
+	}
+	if p.Verb.Name != "roll" || p.Word != "" {
+		t.Errorf("Parse(roll) = verb %q word %q, want roll/empty", p.Verb.Name, p.Word)
+	}
+
+	p, ref = mustParse(t, "roll 2d6", nil)
+	if ref != nil {
+		t.Fatalf("Parse(roll 2d6): unexpected refusal %q", ref.Text)
+	}
+	if p.Verb.Name != "roll" || p.Word != "2d6" {
+		t.Errorf("Parse(roll 2d6) = verb %q word %q, want roll/2d6", p.Verb.Name, p.Word)
+	}
+
+	wantRefusal(t, "roll 2d6 extra", nil, RefusalExtraWord)
+}
+
+// D6b §4.15.5: get's from-form and look's in-form pass their raw
+// text through for the handler; put (text) parses as usual and keeps
+// the ordinary empty-remainder refusal — put is not in the
+// empty-remainder carve-out.
+func TestParseD6bPassThroughs(t *testing.T) {
+	p, ref := mustParse(t, "get bread from satchel", nil)
+	if ref != nil || p.Verb.Name != "get" || p.Text != "bread from satchel" || p.Item != nil {
+		t.Errorf("get-from parse = %+v, refusal %v; want raw text pass-through", p, ref)
+	}
+	p, ref = mustParse(t, "take bread from satchel", nil)
+	if ref != nil || p.Verb.Name != "get" || p.Text != "bread from satchel" {
+		t.Errorf("take-from parse = %+v, refusal %v; want the get pass-through", p, ref)
+	}
+	p, ref = mustParse(t, "look in satchel", nil)
+	if ref != nil || p.Verb.Name != "look" || p.Text != "in satchel" || p.Word != "" {
+		t.Errorf("look-in parse = %+v, refusal %v; want raw text pass-through", p, ref)
+	}
+
+	// put: ordinary text verb — words parse, empty refuses.
+	p, ref = mustParse(t, "put bread in satchel", nil)
+	if ref != nil || p.Verb.Name != "put" || p.Text != "bread in satchel" {
+		t.Errorf("put parse = %+v, refusal %v", p, ref)
+	}
+	wantRefusal(t, "put", nil, RefusalNoText)
+
+	// `look in` with no container stays the ordinary word path.
+	p, ref = mustParse(t, "look in", nil)
+	if ref != nil || p.Word != "in" || p.Text != "" {
+		t.Errorf("look in (bare) = %+v, refusal %v; want the word path", p, ref)
+	}
+}
+
+// D4 §3.11: look is a word verb with an OPTIONAL word — bare look
+// and `look <word>` parse (the handler resolves the word); extra
+// words stay the word-shape refusal. The parser does not
+// canonicalize look's word (no exit target): `look n` keeps "n".
+func TestParseLookWordShape(t *testing.T) {
+	p, ref := mustParse(t, "look", nil)
+	if ref != nil || p.Verb.Name != "look" || p.Word != "" {
+		t.Errorf("Parse(look) = %+v, refusal %v; want look with empty word", p, ref)
+	}
+	p, ref = mustParse(t, "look around", nil)
+	if ref != nil || p.Word != "around" {
+		t.Errorf("Parse(look around) = %+v, refusal %v; want word around", p, ref)
+	}
+	p, ref = mustParse(t, "look n", nil)
+	if ref != nil || p.Word != "n" {
+		t.Errorf("Parse(look n) = %+v, refusal %v; want word n", p, ref)
+	}
+	wantRefusal(t, "look a b", nil, RefusalExtraWord)
+}
+
+// D3 §3.10: describe and attr join away in the empty-remainder
+// carve-out; profile is a word verb with an optional word (§3.6).
+// The refusal stays for every other text verb.
+func TestParseD3EmptyRemainderAndProfile(t *testing.T) {
+	for _, line := range []string{"describe", "attr"} {
+		p, ref := mustParse(t, line, nil)
+		if ref != nil || p.Verb.Name != line || p.Text != "" {
+			t.Errorf("Parse(%q) = %+v, refusal %v; want %s with empty text", line, p, ref, line)
+		}
+	}
+	wantRefusal(t, "say", nil, RefusalNoText)
+	wantRefusal(t, "emote   ", nil, RefusalNoText)
+	wantRefusal(t, "notice", nil, RefusalNoText)
+
+	p, ref := mustParse(t, "profile", nil)
+	if ref != nil || p.Verb.Name != "profile" || p.Word != "" {
+		t.Errorf("Parse(profile) = %+v, refusal %v; want profile with empty word", p, ref)
+	}
+	p, ref = mustParse(t, "profile bob", nil)
+	if ref != nil || p.Word != "bob" {
+		t.Errorf("Parse(profile bob) = %+v, refusal %v; want word bob", p, ref)
+	}
+	wantRefusal(t, "profile bob extra", nil, RefusalExtraWord)
+}
+
+// Q3a §9.3: `buy` joins the empty-remainder carve-out — bare `buy`
+// parses with empty text (the handler lists broker stock); a phrase
+// arrives verbatim as Text. Every other text verb keeps the refusal.
+func TestParseBuyEmptyRemainder(t *testing.T) {
+	p, ref := mustParse(t, "buy", nil)
+	if ref != nil || p.Verb.Name != "buy" || p.Text != "" {
+		t.Errorf("Parse(buy) = %+v, refusal %v; want buy with empty text", p, ref)
+	}
+	p, ref = mustParse(t, "buy brass token", nil)
+	if ref != nil || p.Verb.Name != "buy" || p.Text != "brass token" {
+		t.Errorf("Parse(buy brass token) = %+v, refusal %v; want text %q", p, ref, "brass token")
+	}
+	wantRefusal(t, "say", nil, RefusalNoText)
+}
+
+// D2 §3.9: `away` is the one text verb whose empty remainder parses
+// (bare = clear); the text-empty refusal stays for say, emote and
+// notice. ignore/unignore are word verbs with empty Targets — the
+// word is optional at parse time (bare `ignore` lists).
+func TestParseAwayEmptyAndWordOptional(t *testing.T) {
+	p, ref := mustParse(t, "away", nil)
+	if ref != nil || p.Verb.Name != "away" || p.Text != "" {
+		t.Errorf("Parse(away) = %+v, refusal %v; want away with empty text", p, ref)
+	}
+	p, ref = mustParse(t, "away   ", nil)
+	if ref != nil || p.Text != "" {
+		t.Errorf("Parse(away   ) = %+v, refusal %v; want empty text", p, ref)
+	}
+	p, ref = mustParse(t, "away back later", nil)
+	if ref != nil || p.Text != "back later" {
+		t.Errorf("Parse(away back later) = %+v, refusal %v; want text %q", p, ref, "back later")
+	}
+
+	// The refusal rule is untouched for every other text verb.
+	wantRefusal(t, "notice", nil, RefusalNoText)
+	wantRefusal(t, "say", nil, RefusalNoText)
+	wantRefusal(t, "emote   ", nil, RefusalNoText)
+
+	// ignore / unignore: word optional, one word max.
+	for _, line := range []string{"ignore", "unignore"} {
+		p, ref := mustParse(t, line, nil)
+		if ref != nil || p.Word != "" {
+			t.Errorf("Parse(%q) = %+v, refusal %v; want empty word", line, p, ref)
+		}
+	}
+	p, ref = mustParse(t, "ignore bob", nil)
+	if ref != nil || p.Word != "bob" {
+		t.Errorf("Parse(ignore bob) = %+v, refusal %v; want word bob", p, ref)
+	}
+	wantRefusal(t, "ignore bob cara", nil, RefusalExtraWord)
 }
 
 func TestParseGoDirections(t *testing.T) {
@@ -205,6 +406,85 @@ func TestParseTargetResolution(t *testing.T) {
 	// "self"/"me" is not allowed: attack Targets is character only.
 	wantRefusal(t, "attack me", res, RefusalNoTarget)
 	wantRefusal(t, "attack self", res, RefusalNoTarget)
+}
+
+// D12 §3.3: two-pass target matching — pass 1 is the CI display-name
+// prefix and any name hit wins (sdesc not consulted); zero name hits
+// runs pass 2, a CI word-prefix on sdesc. Ambiguity lists each match's
+// listed form; characters without an sdesc never match pass 2.
+func TestParseTargetSdescTwoPass(t *testing.T) {
+	res := fakeResolver{
+		chars: []CharacterRef{
+			{ID: "c-1", Name: "talia"},
+			{ID: "c-2", Name: "clara", Sdesc: "Tall Clerk"},
+			{ID: "c-3", Name: "edith", Sdesc: "tall dwarf"},
+			{ID: "c-4", Name: "gail", Sdesc: "night watch"},
+			{ID: "c-5", Name: "bob"}, // no sdesc
+		},
+	}
+
+	// Pass 1 beats pass 2: "tal" prefixes the name talia even though
+	// two sdescs also carry a "tall" word.
+	p, ref := mustParse(t, "attack tal", res)
+	if ref != nil {
+		t.Fatalf("attack tal: unexpected refusal %q", ref.Text)
+	}
+	if p.Target == nil || p.Target.Character.ID != "c-1" {
+		t.Errorf("attack tal = %+v, want c-1 (name wins over sdesc)", p.Target)
+	}
+
+	// Zero name hits → sdesc word-prefix, unique: first word, second
+	// word, and case-insensitively either way.
+	for line, wantID := range map[string]string{
+		"attack clerk": "c-2",
+		"attack CLERK": "c-2",
+		"attack dwarf": "c-3",
+		"attack watch": "c-4", // word-prefix, not whole-sdesc
+		"kill night":   "c-4",
+	} {
+		p, ref := mustParse(t, line, res)
+		if ref != nil {
+			t.Errorf("Parse(%q): unexpected refusal %q", line, ref.Text)
+			continue
+		}
+		if p.Target == nil || p.Target.Character.ID != wantID {
+			t.Errorf("Parse(%q) target = %+v, want %s", line, p.Target, wantID)
+		}
+	}
+
+	// Ambiguity on pass 2 lists listed forms (sdesc, original case).
+	wantRefusal(t, "attack tall", res, "Which one: Tall Clerk, tall dwarf?")
+
+	// Pass 2 is word-start only: a mid-word fragment matches neither
+	// a name nor an sdesc word, and a character without an sdesc is
+	// never matched by pass 2.
+	wantRefusal(t, "attack al", res, RefusalNoTarget)   // mid-word in "tall"
+	wantRefusal(t, "attack ight", res, RefusalNoTarget) // mid-word in "night"
+	wantRefusal(t, "attack ob", res, RefusalNoTarget)   // bob has no sdesc
+	wantRefusal(t, "attack zzz", res, RefusalNoTarget)
+}
+
+// D12 §3.12: the sdesc verb's empty remainder is the show path (the
+// §3.3 text-empty refusal stays for the other text verbs).
+func TestParseSdescEmptyRemainder(t *testing.T) {
+	p, ref := mustParse(t, "sdesc", nil)
+	if ref != nil || p.Verb.Name != "sdesc" || p.Text != "" {
+		t.Errorf("bare sdesc = %+v, refusal %v; want sdesc with empty text", p, ref)
+	}
+	p, ref = mustParse(t, "sdesc -", nil)
+	if ref != nil || p.Text != "-" {
+		t.Errorf("sdesc - = %+v, refusal %v; want text %q", p, ref, "-")
+	}
+	p, ref = mustParse(t, "sdesc   ", nil)
+	if ref != nil || p.Text != "" {
+		t.Errorf("sdesc(spaces) = %+v, refusal %v; want empty text", p, ref)
+	}
+	p, ref = mustParse(t, "sdesc tall clerk", nil)
+	if ref != nil || p.Text != "tall clerk" {
+		t.Errorf("sdesc set = %+v, refusal %v; want verbatim text", p, ref)
+	}
+	wantRefusal(t, "say", nil, RefusalNoText)
+	wantRefusal(t, "notice", nil, RefusalNoText)
 }
 
 func TestParseSelfWhereAllowed(t *testing.T) {

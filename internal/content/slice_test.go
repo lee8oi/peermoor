@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -459,7 +460,7 @@ func TestSliceChartypePlacement(t *testing.T) {
 	}
 }
 
-// writeContent builds a four-file content dir from per-file bodies;
+// writeContent builds a six-file content dir from per-file bodies;
 // files not listed get an empty array.
 func writeContent(t *testing.T, files map[string]string) string {
 	t.Helper()
@@ -469,6 +470,8 @@ func writeContent(t *testing.T, files map[string]string) string {
 		"rooms.json":     "[]",
 		"chartypes.json": "[]",
 		"itemtypes.json": "[]",
+		"channels.json":  "[]",
+		"quests.json":    "[]",
 	}
 	for name, body := range files {
 		all[name] = body
@@ -492,6 +495,9 @@ func TestLoadUnknownKeyRejected(t *testing.T) {
 		{"room nested exit", "rooms.json", `[{"id":"x","name":"X","kind":"wild","description":"d","exits":[{"direction":"north","target":"y","bogus":1}]}]`},
 		{"chartype top-level", "chartypes.json", `[{"id":"c","name":"n","description":"d","aggressive":false,"bogus":1}]`},
 		{"itemtype top-level", "itemtypes.json", `[{"id":"i","name":"n","description":"d","value":1,"bogus":1}]`},
+		{"channel top-level", "channels.json", `[{"id":"c","name":"n","bogus":1}]`},
+		{"quest top-level", "quests.json", `[{"id":"q","name":"n","giver":"f","steps":[],"bogus":1}]`},
+		{"quest nested step", "quests.json", `[{"id":"q","name":"n","giver":"f","steps":[{"kind":"goto","target":"x","bogus":1}]}]`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -556,5 +562,225 @@ func TestLoadExitStateDefaultsToAnnounced(t *testing.T) {
 	gateNorth := w.Rooms[1].Exits[1]
 	if gateNorth.State != Withdrawn {
 		t.Errorf("explicit state = %q, want withdrawn preserved", gateNorth.State)
+	}
+}
+
+// D5 §7.5 rule 9: the shipped slice is silent — no chartype carries
+// ambient or dialogue (both fields stay absent, so an old
+// chartypes.json loads unchanged too).
+func TestSliceChartypesSilent(t *testing.T) {
+	w := loadWorld(t)
+	for _, c := range w.Chartypes {
+		if c.Ambient != nil {
+			t.Errorf("chartype %q ships an ambient block", c.ID)
+		}
+		if c.Dialogue != nil {
+			t.Errorf("chartype %q ships dialogue", c.ID)
+		}
+	}
+}
+
+// D6a/D6c §7.4: the shipped slice carries no behaviour fields — every
+// itemtype stays plain, so `use` is refused on everything shipped.
+func TestSliceNoConsumable(t *testing.T) {
+	w := loadWorld(t)
+	for _, it := range w.Itemtypes {
+		if it.Behaviour == "consumable" || it.Behaviour == "charged" ||
+			it.Effect != "" || it.Amount != 0 || it.Charges != 0 {
+			t.Errorf("itemtype %q ships behaviour fields (behaviour %q, effect %q, amount %d, charges %d)",
+				it.ID, it.Behaviour, it.Effect, it.Amount, it.Charges)
+		}
+	}
+}
+
+// D7a §7.2: no shipped exit carries a door — the verbs refuse on the
+// slice and door.changed never fires.
+func TestSliceNoDoors(t *testing.T) {
+	w := loadWorld(t)
+	for _, rm := range w.Rooms {
+		for _, x := range rm.Exits {
+			if x.Door != nil {
+				t.Errorf("room %q exit %q ships a door", rm.ID, x.Direction)
+			}
+		}
+	}
+}
+
+// D10a §7.1: the shipped slice carries an empty channels.json — the
+// fifth file exists, decodes, and contributes no rows.
+func TestSliceChannelsEmpty(t *testing.T) {
+	w := loadWorld(t)
+	if len(w.Channels) != 0 {
+		t.Errorf("len(Channels) = %d (%+v), slice ships []", len(w.Channels), w.Channels)
+	}
+}
+
+// D10a §7.1: channels.json is one of the six fixed files — a content
+// dir without it does not load.
+func TestLoadRequiresChannelsFile(t *testing.T) {
+	dir := t.TempDir()
+	for _, f := range []string{"realms.json", "rooms.json", "chartypes.json", "itemtypes.json"} {
+		if err := os.WriteFile(filepath.Join(dir, f), []byte("[]"), 0o644); err != nil {
+			t.Fatalf("write %s: %v", f, err)
+		}
+	}
+	if _, err := Load(dir); err == nil || !strings.Contains(err.Error(), "channels.json") {
+		t.Errorf("Load without channels.json = %v, want a read error naming channels.json", err)
+	}
+}
+
+// D10a §7.4: channels.json decodes to World.Channels in content
+// order and passes validation (empty list is legal too — the default
+// writeContent body covers that path through every other Load test).
+// D10c: `locked` decodes true / false / absent (absent = false).
+func TestLoadChannelsDecode(t *testing.T) {
+	dir := writeContent(t, map[string]string{
+		"rooms.json":    `[{"id":"exchange","name":"The Exchange","kind":"exchange","description":"d","exits":[],"flags":{"safe":true}}]`,
+		"channels.json": `[{"id":"ooc","name":"OOC"},{"id":"tech","name":"Tech Support","locked":false},{"id":"vault","name":"Vault","locked":true}]`,
+	})
+	w, err := Load(dir)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if len(w.Channels) != 3 {
+		t.Fatalf("len(Channels) = %d, want 3", len(w.Channels))
+	}
+	want := []Channel{
+		{ID: "ooc", Name: "OOC"}, // absent → false
+		{ID: "tech", Name: "Tech Support"},
+		{ID: "vault", Name: "Vault", Locked: true},
+	}
+	for i, ch := range w.Channels {
+		if ch != want[i] {
+			t.Errorf("Channels[%d] = %+v, want %+v (content order)", i, ch, want[i])
+		}
+	}
+	if !w.Channels[2].Locked || w.Channels[0].Locked || w.Channels[1].Locked {
+		t.Errorf("locked flags = %v %v %v, want false false true",
+			w.Channels[0].Locked, w.Channels[1].Locked, w.Channels[2].Locked)
+	}
+}
+
+// D10a §7.5 rules 1 and 2 over the fifth list: a channel id must be a
+// slug, its name non-empty, and ids unique among channels.
+func TestValidateChannelPins(t *testing.T) {
+	w := loadWorld(t) // valid base — only the channel rows below can fail
+	w.Channels = []Channel{
+		{ID: "ooc", Name: "OOC"},
+		{ID: "ooc", Name: "Duplicate"}, // rule 2
+		{ID: "Bad Id", Name: "X"},      // rule 1 slug
+		{ID: "tech", Name: ""},         // rule 1 name
+	}
+	errs := Validate(w)
+	assertHas(t, errs, `duplicate channel id "ooc"`)
+	assertHas(t, errs, `channel "Bad Id": id is not a valid slug`)
+	assertHas(t, errs, `channel "tech": empty name`)
+	if len(errs) != 3 {
+		t.Errorf("got %d errors, want exactly the three channel violations: %v", len(errs), errs)
+	}
+}
+
+// Q3b §7.1: the shipped slice carries an empty quests.json — the
+// sixth file exists, decodes, and contributes no rows.
+func TestSliceQuestsEmpty(t *testing.T) {
+	w := loadWorld(t)
+	if len(w.Quests) != 0 {
+		t.Errorf("len(Quests) = %d (%+v), slice ships []", len(w.Quests), w.Quests)
+	}
+}
+
+// Q3b §7.1: quests.json is one of the six fixed files — a content dir
+// without it does not load.
+func TestLoadRequiresQuestsFile(t *testing.T) {
+	dir := t.TempDir()
+	for _, f := range []string{"realms.json", "rooms.json", "chartypes.json", "itemtypes.json", "channels.json"} {
+		if err := os.WriteFile(filepath.Join(dir, f), []byte("[]"), 0o644); err != nil {
+			t.Fatalf("write %s: %v", f, err)
+		}
+	}
+	if _, err := Load(dir); err == nil || !strings.Contains(err.Error(), "quests.json") {
+		t.Errorf("Load without quests.json = %v, want a read error naming quests.json", err)
+	}
+}
+
+// Q3b §7.5 rule 12 through the Load gate: any quest violation makes
+// Validate fail the world — Load returns a ValidationError naming it,
+// so an invalid world refuses startup.
+func TestLoadRefusesInvalidQuest(t *testing.T) {
+	dir := writeContent(t, map[string]string{
+		"rooms.json":     `[{"id":"exchange","name":"The Exchange","kind":"exchange","description":"d","exits":[]}]`,
+		"chartypes.json": `[{"id":"factor","name":"the broker","description":"d"}]`,
+		"quests.json":    `[{"id":"q-bad","name":"Bad Quest","giver":"ghost","steps":[]}]`,
+	})
+	_, err := Load(dir)
+	if err == nil {
+		t.Fatal("world with an invalid quest: Load succeeded, want a validation refusal")
+	}
+	if !strings.Contains(err.Error(), `quest "q-bad": giver "ghost" is not a chartype`) ||
+		!strings.Contains(err.Error(), `quest "q-bad": steps must be a non-empty array`) {
+		t.Errorf("Load = %v, want both rule 12 violations", err)
+	}
+}
+
+// Q3b §9.2: quests.json decodes to World.Quests in content order —
+// the record-shape example (giver ref, ordered steps, reward, absent
+// optional fields) loads and passes validation; the default writeContent
+// body covers the empty-list path through every other Load test.
+func TestLoadQuestsDecode(t *testing.T) {
+	dir := writeContent(t, map[string]string{
+		"rooms.json":     `[{"id":"exchange","name":"The Exchange","kind":"exchange","description":"d","exits":[]}]`,
+		"chartypes.json": `[{"id":"factor","name":"the broker","description":"d"},{"id":"road-tramp","name":"a road-tramp","description":"d"}]`,
+		"itemtypes.json": `[{"id":"brass-token","name":"a brass token","description":"d","value":5}]`,
+		"quests.json": `[
+  {"id":"q-depot-haul","name":"A Haul for the Depot","giver":"factor","steps":[
+    {"kind":"goto","target":"exchange"},
+    {"kind":"acquire","target":"brass-token","count":1},
+    {"kind":"talk","target":"factor"}
+  ],"reward":{"marks":120},"repeatable":false},
+  {"id":"q-second","name":"A Second Errand","giver":"road-tramp","steps":[
+    {"kind":"kill","target":"road-tramp","count":3}
+  ]}
+]`,
+	})
+	w, err := Load(dir)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if len(w.Quests) != 2 {
+		t.Fatalf("len(Quests) = %d, want 2 (content order)", len(w.Quests))
+	}
+
+	q := w.Quests[0]
+	if q.ID != "q-depot-haul" || q.Name != "A Haul for the Depot" || q.Giver != "factor" {
+		t.Errorf("quest[0] = %+v, want the §9.2 example ids", q)
+	}
+	if len(q.Steps) != 3 {
+		t.Fatalf("quest[0] steps = %d, want 3 (ordered)", len(q.Steps))
+	}
+	if q.Steps[0].Kind != StepGoto || q.Steps[0].Target != "exchange" || q.Steps[0].Count != nil {
+		t.Errorf("step[0] = %+v, want goto exchange with no count", q.Steps[0])
+	}
+	if q.Steps[1].Kind != StepAcquire || q.Steps[1].Target != "brass-token" ||
+		q.Steps[1].Count == nil || *q.Steps[1].Count != 1 {
+		t.Errorf("step[1] = %+v, want acquire brass-token count 1", q.Steps[1])
+	}
+	if q.Steps[2].Kind != StepTalk || q.Steps[2].Target != "factor" {
+		t.Errorf("step[2] = %+v, want talk factor", q.Steps[2])
+	}
+	if q.Reward == nil || q.Reward.Marks != 120 {
+		t.Errorf("reward = %+v, want marks 120", q.Reward)
+	}
+	if q.Repeatable {
+		t.Error("repeatable false decoded as true")
+	}
+
+	// Absent optional fields: no reward object, repeatable defaults
+	// false, count absent (§9.2 default 1 lives engine-side).
+	q2 := w.Quests[1]
+	if q2.Reward != nil || q2.Repeatable {
+		t.Errorf("quest[1] reward/repeatable = %+v/%v, want nil/false when absent", q2.Reward, q2.Repeatable)
+	}
+	if len(q2.Steps) != 1 || q2.Steps[0].Kind != StepKill || q2.Steps[0].Count == nil || *q2.Steps[0].Count != 3 {
+		t.Errorf("quest[1] steps = %+v, want one kill step count 3", q2.Steps)
 	}
 }

@@ -58,6 +58,16 @@ const (
 	AudienceRoom Audience = "room"
 	// AudienceActor delivers only to the actor's own session.
 	AudienceActor Audience = "actor"
+	// AudienceSubject (D9a) delivers only to the subject's session
+	// (the recipient); the actor never receives the event through
+	// this audience.
+	AudienceSubject Audience = "subject"
+	// AudienceChannel (D10b) delivers to every attached session whose
+	// character is subscribed to the event's channel (data
+	// `channel`); the actor is included when subscribed (they must
+	// be, to speak). Non-subscribers never see it — Sees checks
+	// membership, not room (§2.3).
+	AudienceChannel Audience = "channel"
 	// AudienceWorld delivers to every attached session and the
 	// notice board.
 	AudienceWorld Audience = "world"

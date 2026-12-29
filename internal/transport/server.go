@@ -10,6 +10,7 @@ import (
 	"github.com/lee8oi/peermoor/internal/engine"
 	"github.com/lee8oi/peermoor/internal/render"
 	"github.com/lee8oi/peermoor/internal/store"
+	ws "github.com/lee8oi/websockets"
 )
 
 // Store is the account seam (§4.4): accounts only — Exists,
@@ -59,6 +60,13 @@ type Server struct {
 	// Keepalive overrides for tests; zero → §6.1 defaults.
 	pingEvery time.Duration
 	idleAfter time.Duration
+
+	// originOpt is the prebuilt /ws Origin allowlist option (§6.1,
+	// RFC 6455 §10.2). The websockets module validates AllowOrigins
+	// AT CONSTRUCTION — an invalid entry must panic at setup, never
+	// on a request — so the option is built once by SetOrigins and
+	// only appended here. nil = no origin check configured.
+	originOpt ws.Option
 }
 
 // liveSession is a logged-in session registered for takeover.

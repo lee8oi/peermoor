@@ -18,3 +18,7 @@ AGENTS.md
 # local hooks / sim harnesses
 hooks/
 .sim/
+
+# local design/session docs — development-side, not part of the
+# published tree (owner 2026-12-27)
+design/

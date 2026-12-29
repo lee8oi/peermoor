@@ -47,6 +47,13 @@ func (stubSnap) ItemtypeName(slug string) (string, bool) {
 	return "", false
 }
 
+func (stubSnap) ChannelName(id string) (string, bool) {
+	if id == "ooc" {
+		return "OOC", true
+	}
+	return "", false
+}
+
 func char(id, name string) event.Ref {
 	return event.Ref{Kind: event.KindCharacter, ID: id, Name: name}
 }
@@ -55,7 +62,7 @@ func item(id, name string) event.Ref {
 	return event.Ref{Kind: event.KindItem, ID: id, Name: name}
 }
 
-// eventCases is the §5.6 table, literal: every one of the 20 event
+// eventCases is the §5.6 table, literal: every one of the 25 event
 // types with both views (both row variants for room.entered and
 // combat.ended included).
 var eventCases = []struct {
@@ -121,12 +128,113 @@ var eventCases = []struct {
 		wantOther: []string{`mara says, "hello  there"`},
 	},
 	{
+		// D8: three views — whisperer, subject, others (no text leak).
+		name:      "chat.whispered",
+		ev:        event.Event{Type: event.TypeChatWhispered, Room: "exchange", Actor: char("c-me", "mara"), Subject: char("c-bob", "bob"), Data: map[string]any{"text": "hello there"}},
+		actor:     Observer{ID: "c-me", Name: "mara"},
+		others:    Observer{ID: "c-x", Name: "cara"},
+		wantActor: []string{"You whisper to bob: hello there"},
+		wantOther: []string{"mara whispers to bob."},
+	},
+	{
+		// D9a: audience subject — actor line is session-only from the
+		// handler; event render is subject-only (others = nil).
+		name:      "page.sent",
+		ev:        event.Event{Type: event.TypePageSent, Room: "exchange", Actor: char("c-me", "mara"), Subject: char("c-bob", "bob"), Data: map[string]any{"text": "hello there"}},
+		actor:     Observer{ID: "c-me", Name: "mara"},
+		others:    Observer{ID: "c-x", Name: "cara"},
+		wantActor: []string{"You page bob: hello there"},
+		wantOther: nil,
+	},
+	{
+		// D10b: audience channel — actor line + third-person line;
+		// the channel id resolves to its display name via the
+		// snapshot; no data `title` → no prefix.
+		name:      "channel.spoken",
+		ev:        event.Event{Type: event.TypeChannelSpoken, Room: "exchange", Actor: char("c-me", "mara"), Data: map[string]any{"channel": "ooc", "text": "hello there"}},
+		actor:     Observer{ID: "c-me", Name: "mara"},
+		others:    Observer{ID: "c-x", Name: "bob"},
+		wantActor: []string{"You channel OOC: hello there"},
+		wantOther: []string{"mara channels OOC: hello there"},
+	},
+	{
+		// D10b: the optional data `title` (speaker's membership
+		// title at emit) prefixes only the others line.
+		name:      "channel.spoken titled",
+		ev:        event.Event{Type: event.TypeChannelSpoken, Room: "exchange", Actor: char("c-me", "mara"), Data: map[string]any{"channel": "ooc", "text": "brb", "title": "AFK"}},
+		actor:     Observer{ID: "c-me", Name: "mara"},
+		others:    Observer{ID: "c-x", Name: "bob"},
+		wantActor: []string{"You channel OOC: brb"},
+		wantOther: []string{"[AFK] mara channels OOC: brb"},
+	},
+	{
+		// D11a: audience subject — actor line session-only from the
+		// handler; event render is subject-only (others = nil).
+		name:      "mail.sent",
+		ev:        event.Event{Type: event.TypeMailSent, Room: "exchange", Actor: char("c-me", "mara"), Subject: char("c-bob", "bob"), Data: map[string]any{"subject": "Hi"}},
+		actor:     Observer{ID: "c-me", Name: "mara"},
+		others:    Observer{ID: "c-x", Name: "cara"},
+		wantActor: []string{"You mail bob: Hi."},
+		wantOther: nil,
+	},
+	{
 		name:      "emote.performed",
 		ev:        event.Event{Type: event.TypeEmotePerformed, Room: "exchange", Actor: char("c-me", "mara"), Data: map[string]any{"text": "waves slowly"}},
 		actor:     Observer{ID: "c-me", Name: "mara"},
 		others:    Observer{ID: "c-x", Name: "bob"},
 		wantActor: []string{"waves slowly"},
 		wantOther: []string{"mara waves slowly"},
+	},
+	{
+		// D1 §3.8 row: posed true (semipose) joins name and text
+		// with no space; the actor view is unchanged.
+		name:      "emote.performed posed",
+		ev:        event.Event{Type: event.TypeEmotePerformed, Room: "exchange", Actor: char("c-me", "mara"), Data: map[string]any{"text": "s hat", "posed": true}},
+		actor:     Observer{ID: "c-me", Name: "mara"},
+		others:    Observer{ID: "c-x", Name: "bob"},
+		wantActor: []string{"s hat"},
+		wantOther: []string{"maras hat"},
+	},
+	{
+		name: "item.used",
+		ev: event.Event{Type: event.TypeItemUsed, Room: "spur",
+			Actor:   char("c-me", "mara"),
+			Subject: item("i_bread", "a bread"),
+			Data:    map[string]any{"itemtype": "bread", "effect": "hunger", "amount": 25}},
+		actor:     Observer{ID: "c-me", Name: "mara"},
+		others:    Observer{ID: "c-x", Name: "bob"},
+		wantActor: []string{"You use a bread."},
+		wantOther: []string{"mara uses a bread."},
+	},
+	{
+		name: "door.changed open",
+		ev: event.Event{Type: event.TypeDoorChanged, Room: "exchange",
+			Actor: char("c-me", "mara"),
+			Data:  map[string]any{"door": "oak door", "direction": "north", "state": "open"}},
+		actor:     Observer{ID: "c-me", Name: "mara"},
+		others:    Observer{ID: "c-x", Name: "bob"},
+		wantActor: []string{"You open the oak door."},
+		wantOther: []string{"mara opens the oak door."},
+	},
+	{
+		name: "door.changed locked",
+		ev: event.Event{Type: event.TypeDoorChanged, Room: "exchange",
+			Actor: char("c-me", "mara"),
+			Data:  map[string]any{"door": "oak door", "direction": "north", "state": "locked"}},
+		actor:     Observer{ID: "c-me", Name: "mara"},
+		others:    Observer{ID: "c-x", Name: "bob"},
+		wantActor: []string{"You lock the oak door."},
+		wantOther: []string{"mara locks the oak door."},
+	},
+	{
+		name: "door.changed close",
+		ev: event.Event{Type: event.TypeDoorChanged, Room: "exchange",
+			Actor: char("c-me", "mara"),
+			Data:  map[string]any{"door": "oak door", "direction": "north", "state": "closed"}},
+		actor:     Observer{ID: "c-me", Name: "mara"},
+		others:    Observer{ID: "c-x", Name: "bob"},
+		wantActor: []string{"You close the oak door."},
+		wantOther: []string{"mara closes the oak door."},
 	},
 	{
 		name:      "notice.posted",
@@ -280,6 +388,56 @@ var eventCases = []struct {
 		wantActor: []string{"You sell a brass token for 5 marks."},
 		wantOther: []string{"mara sells a brass token to the broker."},
 	},
+	{
+		name: "quest.accepted",
+		ev: event.Event{Type: event.TypeQuestAccepted,
+			Actor: char("c-me", "mara"),
+			Data:  map[string]any{"quest": "q-haul", "name": "A Haul"}},
+		actor:     Observer{ID: "c-me", Name: "mara"},
+		others:    Observer{ID: "c-x", Name: "bob"},
+		wantActor: []string{"You accept the commission: A Haul."},
+		wantOther: nil,
+	},
+	{
+		name: "quest.step_advanced",
+		ev: event.Event{Type: event.TypeQuestStepAdvanced,
+			Actor: char("c-me", "mara"),
+			Data:  map[string]any{"quest": "q-haul", "name": "A Haul", "step": 1}},
+		actor:     Observer{ID: "c-me", Name: "mara"},
+		others:    Observer{ID: "c-x", Name: "bob"},
+		wantActor: []string{"You advance A Haul to step 2."},
+		wantOther: nil,
+	},
+	{
+		name: "quest.completed with reward",
+		ev: event.Event{Type: event.TypeQuestCompleted,
+			Actor: char("c-me", "mara"),
+			Data:  map[string]any{"quest": "q-haul", "name": "A Haul", "marks": 120}},
+		actor:     Observer{ID: "c-me", Name: "mara"},
+		others:    Observer{ID: "c-x", Name: "bob"},
+		wantActor: []string{"You complete A Haul. (+120 marks)"},
+		wantOther: nil,
+	},
+	{
+		name: "quest.completed no reward",
+		ev: event.Event{Type: event.TypeQuestCompleted,
+			Actor: char("c-me", "mara"),
+			Data:  map[string]any{"quest": "q-haul", "name": "A Haul"}},
+		actor:     Observer{ID: "c-me", Name: "mara"},
+		others:    Observer{ID: "c-x", Name: "bob"},
+		wantActor: []string{"You complete A Haul."},
+		wantOther: nil,
+	},
+	{
+		name: "quest.abandoned",
+		ev: event.Event{Type: event.TypeQuestAbandoned,
+			Actor: char("c-me", "mara"),
+			Data:  map[string]any{"quest": "q-haul", "name": "A Haul"}},
+		actor:     Observer{ID: "c-me", Name: "mara"},
+		others:    Observer{ID: "c-x", Name: "bob"},
+		wantActor: []string{"You abandon the commission: A Haul."},
+		wantOther: nil,
+	},
 }
 
 func linesEqual(a, b []string) bool {
@@ -314,14 +472,14 @@ func TestEventLineTable(t *testing.T) {
 		})
 	}
 
-	// All 20 §2.4 types are covered by the table.
+	// All 30 §2.4 types are covered by the table.
 	for _, typ := range event.Types() {
 		if !seen[typ] {
 			t.Errorf("event type %q not covered by the §5.6 table test", typ)
 		}
 	}
-	if len(seen) != 20 {
-		t.Errorf("table covers %d types, want 20", len(seen))
+	if len(seen) != 30 {
+		t.Errorf("table covers %d types, want 30", len(seen))
 	}
 }
 
@@ -329,7 +487,9 @@ func TestLinesNoAnsiOrMarkup(t *testing.T) {
 	for _, tc := range eventCases {
 		for _, obs := range []Observer{tc.actor, tc.others} {
 			for _, line := range Lines(tc.ev, obs, stubSnap{}) {
-				if strings.ContainsAny(line, "\x1b[]") {
+				// ESC only: the §5.6 `[<title>] …` prefix (D10b) is
+				// pinned prose, not markup.
+				if strings.Contains(line, "\x1b") {
 					t.Errorf("%s: markup/ANSI in %q", tc.name, line)
 				}
 			}
@@ -361,5 +521,59 @@ func TestCombatStartedSubjectLine(t *testing.T) {
 	got = Lines(ev, Observer{ID: "c-x", Name: "bob"}, stubSnap{})
 	if len(got) != 1 || got[0] != "a road-tramp attacks mara." {
 		t.Errorf("other lines = %q, want [\"a road-tramp attacks mara.\"]", got)
+	}
+}
+
+// D8: the subject of chat.whispered sees the "to you" line; a
+// room-mate sees the no-text third-person line.
+func TestChatWhisperedSubjectLine(t *testing.T) {
+	ev := event.Event{Type: event.TypeChatWhispered, Room: "exchange",
+		Actor: char("c-me", "mara"), Subject: char("c-bob", "bob"),
+		Data: map[string]any{"text": "hello there"}}
+
+	got := Lines(ev, Observer{ID: "c-bob", Name: "bob"}, stubSnap{})
+	if len(got) != 1 || got[0] != "mara whispers to you: hello there" {
+		t.Errorf("subject lines = %q", got)
+	}
+	got = Lines(ev, Observer{ID: "c-x", Name: "cara"}, stubSnap{})
+	if len(got) != 1 || got[0] != "mara whispers to bob." {
+		t.Errorf("other lines = %q", got)
+	}
+	got = Lines(ev, Observer{ID: "c-me", Name: "mara"}, stubSnap{})
+	if len(got) != 1 || got[0] != "You whisper to bob: hello there" {
+		t.Errorf("whisperer lines = %q", got)
+	}
+}
+
+// D9a: the subject of page.sent sees the "pages you" line; a
+// room-mate gets nothing (audience subject).
+func TestPageSentSubjectLine(t *testing.T) {
+	ev := event.Event{Type: event.TypePageSent, Room: "exchange",
+		Actor: char("c-me", "mara"), Subject: char("c-bob", "bob"),
+		Data: map[string]any{"text": "hello there"}}
+
+	got := Lines(ev, Observer{ID: "c-bob", Name: "bob"}, stubSnap{})
+	if len(got) != 1 || got[0] != "mara pages you: hello there" {
+		t.Errorf("subject lines = %q", got)
+	}
+	if got := Lines(ev, Observer{ID: "c-x", Name: "cara"}, stubSnap{}); got != nil {
+		t.Errorf("other lines = %q, want nil", got)
+	}
+}
+
+// D11a: the subject of mail.sent sees the "sends you mail" line; a
+// room-mate gets nothing (audience subject). The body is never in
+// the event — only the subject rides the data.
+func TestMailSentSubjectLine(t *testing.T) {
+	ev := event.Event{Type: event.TypeMailSent, Room: "exchange",
+		Actor: char("c-me", "mara"), Subject: char("c-bob", "bob"),
+		Data: map[string]any{"subject": "Hi"}}
+
+	got := Lines(ev, Observer{ID: "c-bob", Name: "bob"}, stubSnap{})
+	if len(got) != 1 || got[0] != "mara sends you mail: Hi." {
+		t.Errorf("subject lines = %q", got)
+	}
+	if got := Lines(ev, Observer{ID: "c-x", Name: "cara"}, stubSnap{}); got != nil {
+		t.Errorf("other lines = %q, want nil", got)
 	}
 }

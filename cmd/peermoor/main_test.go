@@ -38,6 +38,8 @@ func TestValidateBrokenFixture(t *testing.T) {
 	files := map[string]string{
 		"realms.json":    "[]",
 		"chartypes.json": "[]",
+		"channels.json":  "[]",
+		"quests.json":    "[]",
 		"rooms.json": `[
  {"id":"exchange","name":"The Exchange","kind":"exchange","description":"d","exits":[],"flags":{"safe":true}},
  {"id":"x","name":"X","kind":"town","description":"d","exits":[]}

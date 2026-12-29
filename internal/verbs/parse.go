@@ -30,6 +30,30 @@ const (
 	RefusalNoTarget = "No one here by that name."
 	// RefusalAmbiguousFmt names the matches (§3.3).
 	RefusalAmbiguousFmt = "Which one: %s?"
+	// RefusalRollWhat: `roll` received a word that is not an NdM
+	// shape in bounds (D1 §3.8; wording pinned there).
+	RefusalRollWhat = "Roll what?"
+	// RefusalNoOneByName: `ignore <name>` matched no character
+	// (D2 §3.9; wording pinned there).
+	RefusalNoOneByName = "No one by that name."
+	// RefusalNotIgnoringAnyone: `unignore <name>` where the name is
+	// not on the list (D2 §3.9; wording pinned there).
+	RefusalNotIgnoringAnyone = "You are not ignoring anyone by that name."
+	// RefusalAttrName: `attr` got a key that is not a §1.3 slug
+	// (D3 §3.10; wording pinned there).
+	RefusalAttrName = "That is not an attribute name."
+	// RefusalAttrMissing: `attr <key>` read a key that is not set
+	// (D3 §3.10; wording pinned there).
+	RefusalAttrMissing = "You don't have that attribute."
+	// RefusalAttrLong: an attribute value over 200 bytes (D3 §3.10;
+	// wording pinned there).
+	RefusalAttrLong = "That attribute is too long."
+	// RefusalAttrMany: a NEW attribute key past the 32-key cap
+	// (D3 §3.10; wording pinned there).
+	RefusalAttrMany = "You have too many attributes."
+	// RefusalSdescLong: an sdesc over 80 bytes (D12 §3.12; wording
+	// pinned there).
+	RefusalSdescLong = "That sdesc is too long."
 )
 
 // Refusal is a parse refusal: text returned to the actor, never an
@@ -52,8 +76,9 @@ type ItemRef struct {
 
 // CharacterRef is a character in the room as the parser sees it.
 type CharacterRef struct {
-	ID   string // character instance id
-	Name string // display name
+	ID    string // character instance id
+	Name  string // display name
+	Sdesc string // D12 §3.12 short description, "" = none
 }
 
 // TargetRef is a resolved target: either self (where the verb allows
@@ -82,13 +107,18 @@ type Resolver interface {
 
 // Parsed is a successful parse: the verb plus its resolved argument.
 // Exactly one of Word/Text/Item/Target is populated, matching the
-// verb's ArgShape (all zero for ArgShape none).
+// verb's ArgShape (all zero for ArgShape none), with two D6b §4.15.5
+// pass-through exceptions: get's "… from …" form and look's "in …"
+// form carry their raw text in Text for the handler to resolve.
+// Posed is orthogonal: set only by the `;` shorthand on an emote
+// (D1 §3.8).
 type Parsed struct {
 	Verb   Verb
 	Word   string     // word shape: canonical direction, or the topic word
 	Text   string     // text shape: the remainder verbatim
 	Item   *ItemRef   // item shape: the resolved item
 	Target *TargetRef // target shape: the resolved character or self
+	Posed  bool       // semipose shorthand `;`: emote.performed posed (§3.8)
 }
 
 // shortDirections maps the n/s/e/w aliases of `go` to full directions.
@@ -142,6 +172,33 @@ func (r *Registry) Parse(line string, res Resolver) (Parsed, *Refusal) {
 		return Parsed{Verb: v}, nil
 	}
 
+	// Leading-character shorthands (D1 §3.8): after trim, before the
+	// first-word lookup, `"` → say, `:` → emote, `;` → semipose (an
+	// emote that carries posed). The remainder after the character is
+	// the text, verbatim — no closing quote is required or stripped.
+	// An empty remainder (a bare character, or whitespace only after
+	// it) is the existing text refusal.
+	switch line[0] {
+	case '"', ':', ';':
+		name := "emote"
+		if line[0] == '"' {
+			name = "say"
+		}
+		v, ok := r.Lookup(name)
+		if !ok {
+			return Parsed{}, &Refusal{Text: RefusalUnknown}
+		}
+		rest := strings.TrimLeft(line[1:], " \t\r\n")
+		if rest == "" {
+			return Parsed{}, &Refusal{Text: RefusalNoText}
+		}
+		p := Parsed{Verb: v, Text: rest}
+		if line[0] == ';' {
+			p.Posed = true
+		}
+		return p, nil
+	}
+
 	end := strings.IndexFunc(line, unicode.IsSpace)
 	var first, rest string
 	if end < 0 {
@@ -181,6 +238,16 @@ func (r *Registry) Parse(line string, res Resolver) (Parsed, *Refusal) {
 			}
 			return Parsed{}, &Refusal{Text: RefusalWord}
 		}
+		// D6b §4.15.5: `look in <container>` passes the phrase
+		// through for the handler (a word verb's normal path would
+		// refuse the second word). Case-insensitive "in" with a
+		// container name after it.
+		if v.Name == "look" {
+			if w, more, ok := strings.Cut(rest, " "); ok &&
+				strings.EqualFold(w, "in") && strings.TrimSpace(more) != "" {
+				return Parsed{Verb: v, Text: rest}, nil
+			}
+		}
 		fields := strings.Fields(rest)
 		if len(fields) > 1 {
 			return Parsed{}, &Refusal{Text: RefusalExtraWord}
@@ -197,6 +264,16 @@ func (r *Registry) Parse(line string, res Resolver) (Parsed, *Refusal) {
 
 	case ArgText:
 		if rest == "" {
+			// D2 §3.9 / D3 §3.10 / D10a / D11a / D12 §3.12 / Q3a §9.3:
+			// away, describe, attr, channel, mail, sdesc and buy take
+			// an empty remainder — the handler decides what it means
+			// (clear / show / list; bare `buy` lists broker stock).
+			// The text-empty refusal stays for every other text verb
+			// (say, emote, notice, whisper, page, put).
+			switch v.Name {
+			case "away", "describe", "attr", "channel", "mail", "sdesc", "buy":
+				return Parsed{Verb: v}, nil
+			}
 			return Parsed{}, &Refusal{Text: RefusalNoText}
 		}
 		return Parsed{Verb: v, Text: rest}, nil
@@ -204,6 +281,12 @@ func (r *Registry) Parse(line string, res Resolver) (Parsed, *Refusal) {
 	case ArgItem:
 		if rest == "" {
 			return Parsed{}, &Refusal{Text: RefusalNoItem}
+		}
+		// D6b §4.15.5: `get <item> from <container>` (alias take)
+		// passes through unparse-resolved — the handler resolves the
+		// item inside the named container, not in the carried pool.
+		if v.Name == "get" && strings.Contains(strings.ToLower(rest), " from ") {
+			return Parsed{Verb: v, Text: rest}, nil
 		}
 		item, ref := resolveItem(rest, res)
 		if ref != nil {
@@ -278,8 +361,13 @@ func resolveItem(arg string, res Resolver) (*ItemRef, *Refusal) {
 	return nil, &Refusal{Text: RefusalNoItem}
 }
 
-// resolveTarget matches arg against the characters in the room by
-// display-name prefix, or resolves self/me where the verb allows it.
+// resolveTarget matches arg against the characters in the room, or
+// resolves self/me where the verb allows it (§3.3). Two-pass (D12
+// §3.12): pass 1 is the unique CI prefix on the display name — any
+// name hit wins and sdesc is never consulted; only on zero name hits
+// does pass 2 match by CI word-prefix on sdesc. Ambiguity in either
+// pass lists each match's listed form (sdesc when set, else display
+// name).
 func resolveTarget(arg string, v Verb, res Resolver) (*TargetRef, *Refusal) {
 	low := strings.ToLower(arg)
 	if allowsSelf(v) && (low == "self" || low == "me") {
@@ -288,10 +376,20 @@ func resolveTarget(arg string, v Verb, res Resolver) (*TargetRef, *Refusal) {
 	if res == nil {
 		return nil, &Refusal{Text: RefusalNoTarget}
 	}
+	chars := res.Characters()
 	var matches []CharacterRef
-	for _, c := range res.Characters() {
+	for _, c := range chars {
 		if strings.HasPrefix(strings.ToLower(c.Name), low) {
 			matches = append(matches, c)
+		}
+	}
+	if len(matches) == 0 {
+		// Pass 2 (D12 §3.3): CI word-prefix on sdesc; characters
+		// without an sdesc never match.
+		for _, c := range chars {
+			if sdescWordPrefix(c.Sdesc, low) {
+				matches = append(matches, c)
+			}
 		}
 	}
 	switch len(matches) {
@@ -300,8 +398,32 @@ func resolveTarget(arg string, v Verb, res Resolver) (*TargetRef, *Refusal) {
 	case 1:
 		return &TargetRef{Character: matches[0]}, nil
 	default:
-		return nil, ambiguous(matches, func(c CharacterRef) string { return c.Name })
+		return nil, ambiguous(matches, listedForm)
 	}
+}
+
+// sdescWordPrefix reports whether low is a case-insensitive prefix of
+// any whitespace-separated word of sdesc (D12 §3.3 pass 2). An empty
+// sdesc never matches.
+func sdescWordPrefix(sdesc, low string) bool {
+	if sdesc == "" {
+		return false
+	}
+	for _, w := range strings.Fields(sdesc) {
+		if strings.HasPrefix(strings.ToLower(w), low) {
+			return true
+		}
+	}
+	return false
+}
+
+// listedForm is a room character's D12 §5.5 listed form: the sdesc
+// when set, else the display name.
+func listedForm(c CharacterRef) string {
+	if c.Sdesc != "" {
+		return c.Sdesc
+	}
+	return c.Name
 }
 
 // ambiguous builds the §3.3 ambiguity refusal, naming the matches.

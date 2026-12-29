@@ -26,7 +26,7 @@ import (
 
 	"github.com/lee8oi/peermoor/internal/content"
 	"github.com/lee8oi/peermoor/internal/store"
-	"github.com/lee8oi/peermoor/ws"
+	ws "github.com/lee8oi/websockets"
 )
 
 // sliceKnownRefusals is every §3.6 parse refusal plus the five

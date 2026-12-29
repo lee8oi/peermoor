@@ -125,6 +125,11 @@ func serveRun(contentDir, dataDir, httpAddr, textAddr string, stdout, stderr io.
 	fmt.Fprintf(stdout, "http listening on %s\n", httpLn.Addr())
 	fmt.Fprintf(stdout, "text listening on %s\n", textLn.Addr())
 
+	// /ws origin checking (owner 2026-12-27): allow only the
+	// loopback origins the served page runs from. The production
+	// origin joins with the VPS task.
+	srv.SetOrigins(transport.LocalOrigins(httpLn.Addr().String())...)
+
 	httpSrv := &http.Server{Handler: srv.Handler()}
 	go func() { _ = httpSrv.Serve(httpLn) }()
 	go func() { _ = srv.Serve(textLn) }()

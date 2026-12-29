@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// validWorld is a minimal world that passes all seven §7.5 rules —
+// validWorld is a minimal world that passes all twelve §7.5 rules —
 // the positive case for every rule.
 func validWorld() *World {
 	return &World{
@@ -57,7 +57,7 @@ func assertHas(t *testing.T, errs []error, substr string) {
 }
 
 func TestValidateAcceptsValidWorld(t *testing.T) {
-	// Positive case for all seven rules at once: grammar, uniqueness,
+	// Positive case for all twelve rules at once: grammar, uniqueness,
 	// references, symmetry, flags, reachability from exchange,
 	// numbers (factor hp 0).
 	if errs := Validate(validWorld()); len(errs) != 0 {
@@ -85,6 +85,10 @@ func TestValidateRule1Grammar(t *testing.T) {
 	})
 	w.Chartypes = append(w.Chartypes, Chartype{ID: "z", Name: "", Description: "d"})
 	w.Itemtypes = append(w.Itemtypes, Itemtype{ID: "z", Name: "n", Description: ""})
+	w.Quests = append(w.Quests, Quest{
+		ID: "Bad Id", Name: "", Giver: "factor",
+		Steps: []QuestStep{{Kind: StepGoto, Target: "exchange"}}, // other fields valid — rules 1 only
+	})
 
 	errs := Validate(w)
 	assertHas(t, errs, `realm "Bad Id": id is not a valid slug`)
@@ -97,6 +101,8 @@ func TestValidateRule1Grammar(t *testing.T) {
 	assertHas(t, errs, `room "x": duplicate exit direction "up"`)
 	assertHas(t, errs, `chartype "z": empty name`)
 	assertHas(t, errs, `itemtype "z": empty description`)
+	assertHas(t, errs, `quest "Bad Id": id is not a valid slug`)
+	assertHas(t, errs, `quest "Bad Id": empty name`)
 	if hasErr(errs, "other") {
 		t.Error("empty realm blurb must be exempt (§7.5 rule 1)")
 	}
@@ -108,15 +114,20 @@ func TestValidateRule2Uniqueness(t *testing.T) {
 	w.Rooms = append(w.Rooms, w.Rooms[1])
 	w.Chartypes = append(w.Chartypes, w.Chartypes[0])
 	w.Itemtypes = append(w.Itemtypes, w.Itemtypes[0])
+	w.Quests = []Quest{
+		{ID: "q-dup", Name: "One", Giver: "factor", Steps: []QuestStep{{Kind: StepGoto, Target: "exchange"}}},
+		{ID: "q-dup", Name: "Two", Giver: "factor", Steps: []QuestStep{{Kind: StepGoto, Target: "exchange"}}},
+	}
 
 	errs := Validate(w)
-	if len(errs) != 4 {
-		t.Fatalf("got %d errors, want exactly the four duplicates: %v", len(errs), errs)
+	if len(errs) != 5 {
+		t.Fatalf("got %d errors, want exactly the five duplicates: %v", len(errs), errs)
 	}
 	assertHas(t, errs, `duplicate realm id "peermoor"`)
 	assertHas(t, errs, `duplicate room id "gate"`)
 	assertHas(t, errs, `duplicate chartype id "factor"`)
 	assertHas(t, errs, `duplicate itemtype id "brass-token"`)
+	assertHas(t, errs, `duplicate quest id "q-dup"`)
 }
 
 func TestValidateRule3References(t *testing.T) {
@@ -246,6 +257,43 @@ func TestValidateRule7Numbers(t *testing.T) {
 	assertHas(t, errs, `chartype "neg-dmg": damage -1 must be >= 0`)
 	assertHas(t, errs, `chartype "neg-xp": xp -1 must be >= 0`)
 	assertHas(t, errs, `chartype "neg-respawn": respawn -1 must be >= 0`)
+}
+
+// Q1b §7.4 price rules: a present price is ≥ 1 and ≥ value (the
+// arbitrage guard); absent (0), price == value and price > value are
+// accepted. Plain-int optional — 0 reads as absent.
+func TestValidateRule7Price(t *testing.T) {
+	cases := []struct {
+		name    string
+		price   int
+		value   int
+		wantErr string // "" = accepted
+	}{
+		{"absent", 0, 5, ""},
+		{"equal to value", 5, 5, ""},
+		{"above value", 10, 5, ""},
+		{"below value", 3, 5, `itemtype "brass-token": price 3 must be >= value 5`},
+		{"negative", -1, 5, `itemtype "brass-token": price -1 must be >= 1`},
+		{"price on value-0", 4, 0, ""}, // never offered (value > 0 rule), but legal
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := validWorld()
+			w.Itemtypes[0].Value = tc.value
+			w.Itemtypes[0].Price = tc.price
+			errs := Validate(w)
+			if tc.wantErr == "" {
+				if len(errs) != 0 {
+					t.Fatalf("errs = %v, want none", errs)
+				}
+				return
+			}
+			if len(errs) != 1 {
+				t.Fatalf("got %d errors, want 1: %v", len(errs), errs)
+			}
+			assertHas(t, errs, tc.wantErr)
+		})
+	}
 }
 
 func TestValidateRuleOrder(t *testing.T) {
@@ -390,4 +438,514 @@ func TestValidateRule3ScheduleSpawn(t *testing.T) {
 	w.Chartypes[0].Schedule = []string{"exchange", "gate"}
 	errs := Validate(w)
 	assertHas(t, errs, `chartype "factor": room "gate" must be schedule[0] "exchange"`)
+}
+
+// D4 §7.5 rule 8: room texture — extra keys are non-empty single
+// non-direction words with non-empty text; a textured world passes.
+func TestValidateRule8RoomTexture(t *testing.T) {
+	w := validWorld()
+	w.Rooms[0].Extra = map[string]string{"sign": "A painted sign.", "lamp-post": "Iron, lit."}
+	w.Rooms[0].Exits[0].Text = "The Gate lies north."
+	if errs := Validate(w); len(errs) != 0 {
+		t.Fatalf("valid texture refused: %v", errs)
+	}
+
+	w = validWorld()
+	w.Rooms[0].Extra = map[string]string{"": "x"}
+	if errs := Validate(w); !hasErr(errs, "empty extra key") {
+		t.Errorf("empty key = %v, want the rule 8 refusal", errs)
+	}
+
+	w = validWorld()
+	w.Rooms[0].Extra = map[string]string{"two words": "x"}
+	if errs := Validate(w); !hasErr(errs, "not a single word") {
+		t.Errorf("whitespace key = %v, want the rule 8 refusal", errs)
+	}
+
+	w = validWorld()
+	w.Rooms[0].Extra = map[string]string{"north": "x"}
+	if errs := Validate(w); !hasErr(errs, "direction word") {
+		t.Errorf("direction key = %v, want the rule 8 refusal", errs)
+	}
+
+	w = validWorld()
+	w.Rooms[0].Extra = map[string]string{"sign": ""}
+	if errs := Validate(w); !hasErr(errs, "empty text") {
+		t.Errorf("empty extra value = %v, want the rule 8 refusal", errs)
+	}
+}
+
+// D5 §7.5 rule 9: NPC voice caps — ambient cadence/lines, dialogue
+// entries/keywords/response; absent fields are silent and valid.
+func TestValidateRule9NPCVoice(t *testing.T) {
+	valid := func() *World {
+		w := validWorld()
+		w.Chartypes[0].Ambient = &Ambient{Every: 600, Lines: []string{"tap tap", "…"}}
+		w.Chartypes[0].Dialogue = []DialogueEntry{
+			{Keywords: []string{"toll"}, Response: "One brass tag."},
+			{Keywords: []string{"gate", "north"}, Response: "The Gate lies north."},
+		}
+		return w
+	}
+	if errs := Validate(valid()); len(errs) != 0 {
+		t.Fatalf("valid voice refused: %v", errs)
+	}
+	// The bounds themselves are valid.
+	w := valid()
+	w.Chartypes[0].Ambient.Every = 100
+	w.Chartypes[0].Ambient.Lines = []string{strings.Repeat("x", 480)}
+	if errs := Validate(w); len(errs) != 0 {
+		t.Errorf("lower bounds refused: %v", errs)
+	}
+	w = valid()
+	w.Chartypes[0].Ambient.Every = 14400
+	if errs := Validate(w); len(errs) != 0 {
+		t.Errorf("upper every refused: %v", errs)
+	}
+
+	cases := []struct {
+		name   string
+		mutate func(*World)
+		want   string
+	}{
+		{"every below", func(w *World) { w.Chartypes[0].Ambient.Every = 99 }, "out of range"},
+		{"every above", func(w *World) { w.Chartypes[0].Ambient.Every = 14401 }, "out of range"},
+		{"no lines", func(w *World) { w.Chartypes[0].Ambient.Lines = nil }, "want 1..8"},
+		{"nine lines", func(w *World) {
+			w.Chartypes[0].Ambient.Lines = []string{"1", "2", "3", "4", "5", "6", "7", "8", "9"}
+		}, "want 1..8"},
+		{"empty line", func(w *World) { w.Chartypes[0].Ambient.Lines = []string{""} }, "ambient line 0: empty"},
+		{"newline line", func(w *World) { w.Chartypes[0].Ambient.Lines = []string{"a\nb"} }, "not a single line"},
+		{"long line", func(w *World) {
+			w.Chartypes[0].Ambient.Lines = []string{strings.Repeat("x", 481)}
+		}, "want ≤480"},
+		{"no entries", func(w *World) { w.Chartypes[0].Dialogue = []DialogueEntry{} }, "want 1..16"},
+		{"seventeen entries", func(w *World) {
+			for i := 0; i < 17; i++ {
+				w.Chartypes[0].Dialogue = append(w.Chartypes[0].Dialogue,
+					DialogueEntry{Keywords: []string{"k"}, Response: "r"})
+			}
+		}, "want 1..16"},
+		{"no keywords", func(w *World) {
+			w.Chartypes[0].Dialogue = []DialogueEntry{{Response: "r"}}
+		}, "want 1..8"},
+		{"nine keywords", func(w *World) {
+			w.Chartypes[0].Dialogue = []DialogueEntry{{
+				Keywords: []string{"a", "b", "c", "d", "e", "f", "g", "h", "i"},
+				Response: "r",
+			}}
+		}, "want 1..8"},
+		{"empty keyword", func(w *World) {
+			w.Chartypes[0].Dialogue = []DialogueEntry{{Keywords: []string{""}, Response: "r"}}
+		}, "empty keyword"},
+		{"whitespace keyword", func(w *World) {
+			w.Chartypes[0].Dialogue = []DialogueEntry{{Keywords: []string{"two words"}, Response: "r"}}
+		}, "whitespace"},
+		{"upper keyword", func(w *World) {
+			w.Chartypes[0].Dialogue = []DialogueEntry{{Keywords: []string{"TOLL"}, Response: "r"}}
+		}, "not lower-case"},
+		{"duplicate keyword", func(w *World) {
+			w.Chartypes[0].Dialogue = []DialogueEntry{
+				{Keywords: []string{"toll"}, Response: "a"},
+				{Keywords: []string{"toll"}, Response: "b"},
+			}
+		}, "duplicate"},
+		{"empty response", func(w *World) {
+			w.Chartypes[0].Dialogue = []DialogueEntry{{Keywords: []string{"toll"}, Response: ""}}
+		}, "response 0: empty"},
+		{"newline response", func(w *World) {
+			w.Chartypes[0].Dialogue = []DialogueEntry{{Keywords: []string{"toll"}, Response: "a\nb"}}
+		}, "not a single line"},
+		{"long response", func(w *World) {
+			w.Chartypes[0].Dialogue = []DialogueEntry{{
+				Keywords: []string{"toll"}, Response: strings.Repeat("x", 481),
+			}}
+		}, "want ≤480"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := valid()
+			tc.mutate(w)
+			if errs := Validate(w); !hasErr(errs, tc.want) {
+				t.Errorf("errs = %v, want one containing %q", errs, tc.want)
+			}
+		})
+	}
+}
+
+// D6a §7.5 rule 10: item behaviour — closed vocabulary; effect and
+// amount ride a consumable only, which requires both.
+func TestValidateRule10ItemBehaviour(t *testing.T) {
+	consumable := func() *World {
+		w := validWorld()
+		w.Itemtypes[0].Behaviour = "consumable"
+		w.Itemtypes[0].Effect = "hunger"
+		w.Itemtypes[0].Amount = 25
+		return w
+	}
+	if errs := Validate(consumable()); len(errs) != 0 {
+		t.Fatalf("valid consumable refused: %v", errs)
+	}
+	for _, behaviour := range []string{"", "plain", "container", "charged"} {
+		w := validWorld()
+		w.Itemtypes[0].Behaviour = behaviour
+		if behaviour == "container" {
+			w.Itemtypes[0].Capacity = 1 // D6b: a container must carry capacity
+		}
+		if behaviour == "charged" { // D6c: charged requires charges + the pair
+			w.Itemtypes[0].Charges = 3
+			w.Itemtypes[0].Effect = "hp"
+			w.Itemtypes[0].Amount = 10
+		}
+		if errs := Validate(w); len(errs) != 0 {
+			t.Errorf("behaviour %q refused: %v", behaviour, errs)
+		}
+	}
+
+	cases := []struct {
+		name   string
+		mutate func(*World)
+		want   string
+	}{
+		{"bad behaviour", func(w *World) { w.Itemtypes[0].Behaviour = "vending" }, "invalid behaviour"},
+		{"effect on container", func(w *World) {
+			w.Itemtypes[0].Behaviour = "container"
+			w.Itemtypes[0].Effect = "hunger"
+		}, "effect only on a consumable"},
+		{"amount on plain", func(w *World) { w.Itemtypes[0].Amount = 25 }, "amount only on a consumable"},
+		{"consumable without effect", func(w *World) {
+			w.Itemtypes[0].Behaviour = "consumable"
+			w.Itemtypes[0].Amount = 25
+		}, "needs effect hunger|thirst|hp"},
+		{"consumable without amount", func(w *World) {
+			w.Itemtypes[0].Behaviour = "consumable"
+			w.Itemtypes[0].Effect = "hp"
+		}, "needs amount"},
+		{"bad effect", func(w *World) {
+			w.Itemtypes[0].Behaviour = "consumable"
+			w.Itemtypes[0].Effect = "stamina"
+			w.Itemtypes[0].Amount = 1
+		}, "needs effect hunger|thirst|hp"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := validWorld()
+			tc.mutate(w)
+			if errs := Validate(w); !hasErr(errs, tc.want) {
+				t.Errorf("errs = %v, want one containing %q", errs, tc.want)
+			}
+		})
+	}
+}
+
+// D6b §7.5 rule 10 extension: capacity only on a container, and a
+// container must carry capacity ≥ 1.
+func TestValidateRule10Capacity(t *testing.T) {
+	container := func() *World {
+		w := validWorld()
+		w.Itemtypes[0].Behaviour = "container"
+		w.Itemtypes[0].Capacity = 4
+		return w
+	}
+	if errs := Validate(container()); len(errs) != 0 {
+		t.Fatalf("valid container refused: %v", errs)
+	}
+
+	cases := []struct {
+		name   string
+		mutate func(*World)
+		want   string
+	}{
+		{"container without capacity", func(w *World) {
+			w.Itemtypes[0].Behaviour = "container"
+		}, "needs capacity ≥ 1"},
+		{"container capacity zero", func(w *World) {
+			w.Itemtypes[0].Behaviour = "container"
+			w.Itemtypes[0].Capacity = 0
+		}, "needs capacity ≥ 1"},
+		{"container capacity negative", func(w *World) {
+			w.Itemtypes[0].Behaviour = "container"
+			w.Itemtypes[0].Capacity = -1
+		}, "needs capacity ≥ 1"},
+		{"capacity on plain", func(w *World) { w.Itemtypes[0].Capacity = 4 }, "capacity only on a container"},
+		{"capacity on consumable", func(w *World) {
+			w.Itemtypes[0].Behaviour = "consumable"
+			w.Itemtypes[0].Effect = "hunger"
+			w.Itemtypes[0].Amount = 5
+			w.Itemtypes[0].Capacity = 4
+		}, "capacity only on a container"},
+		{"capacity on charged", func(w *World) {
+			w.Itemtypes[0].Behaviour = "charged"
+			w.Itemtypes[0].Capacity = 4
+		}, "capacity only on a container"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := validWorld()
+			tc.mutate(w)
+			if errs := Validate(w); !hasErr(errs, tc.want) {
+				t.Errorf("errs = %v, want one containing %q", errs, tc.want)
+			}
+		})
+	}
+}
+
+// D6c §7.5 rule 10 extension: charges only on a charged item, which
+// requires charges ≥ 1 plus the same effect/amount pair as a
+// consumable.
+func TestValidateRule10Charges(t *testing.T) {
+	charged := func() *World {
+		w := validWorld()
+		w.Itemtypes[0].Behaviour = "charged"
+		w.Itemtypes[0].Effect = "hp"
+		w.Itemtypes[0].Amount = 10
+		w.Itemtypes[0].Charges = 3
+		return w
+	}
+	if errs := Validate(charged()); len(errs) != 0 {
+		t.Fatalf("valid charged item refused: %v", errs)
+	}
+
+	cases := []struct {
+		name   string
+		mutate func(*World)
+		want   string
+	}{
+		{"charged without charges", func(w *World) {
+			w.Itemtypes[0].Behaviour = "charged"
+			w.Itemtypes[0].Effect = "hp"
+			w.Itemtypes[0].Amount = 10
+		}, "needs charges ≥ 1"},
+		{"charges zero", func(w *World) {
+			w.Itemtypes[0].Behaviour = "charged"
+			w.Itemtypes[0].Effect = "hp"
+			w.Itemtypes[0].Amount = 10
+			w.Itemtypes[0].Charges = 0
+		}, "needs charges ≥ 1"},
+		{"charges on consumable", func(w *World) {
+			w.Itemtypes[0].Behaviour = "consumable"
+			w.Itemtypes[0].Effect = "hunger"
+			w.Itemtypes[0].Amount = 5
+			w.Itemtypes[0].Charges = 3
+		}, "charges only on a charged item"},
+		{"charges on container", func(w *World) {
+			w.Itemtypes[0].Behaviour = "container"
+			w.Itemtypes[0].Capacity = 2
+			w.Itemtypes[0].Charges = 3
+		}, "charges only on a charged item"},
+		{"charges on plain", func(w *World) { w.Itemtypes[0].Charges = 3 }, "charges only on a charged item"},
+		{"charged missing effect", func(w *World) {
+			w.Itemtypes[0].Behaviour = "charged"
+			w.Itemtypes[0].Amount = 10
+			w.Itemtypes[0].Charges = 3
+		}, "needs effect hunger|thirst|hp"},
+		{"charged missing amount", func(w *World) {
+			w.Itemtypes[0].Behaviour = "charged"
+			w.Itemtypes[0].Effect = "hp"
+			w.Itemtypes[0].Charges = 3
+		}, "needs amount"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := validWorld()
+			tc.mutate(w)
+			if errs := Validate(w); !hasErr(errs, tc.want) {
+				t.Errorf("errs = %v, want one containing %q", errs, tc.want)
+			}
+		})
+	}
+}
+
+// D7a §7.5 rule 11: doors — name non-empty single-line ≤ 480 bytes,
+// announced exits only, symmetric across the link.
+func TestValidateRule11Doors(t *testing.T) {
+	doored := func() *World {
+		w := validWorld()
+		w.Rooms[0].Exits[0].Door = &Door{Name: "oak door"} // exchange north
+		w.Rooms[1].Exits[0].Door = &Door{Name: "oak door"} // gate south
+		return w
+	}
+	if errs := Validate(doored()); len(errs) != 0 {
+		t.Fatalf("valid doors refused: %v", errs)
+	}
+	// Names may differ per side.
+	w := doored()
+	w.Rooms[1].Exits[0].Door = &Door{Name: "the garden door"}
+	if errs := Validate(w); len(errs) != 0 {
+		t.Errorf("differing names refused: %v", errs)
+	}
+
+	cases := []struct {
+		name   string
+		mutate func(*World)
+		want   string
+	}{
+		{"door on withheld exit", func(w *World) {
+			w.Rooms[0].Exits[0].State = Withdrawn
+			w.Rooms[1].Exits[0].Door = nil // avoid the asymmetry error too
+		}, "door on a withheld exit"},
+		{"asymmetric door", func(w *World) {
+			w.Rooms[1].Exits[0].Door = nil
+		}, "must be symmetric"},
+		{"empty name", func(w *World) {
+			w.Rooms[0].Exits[0].Door = &Door{Name: ""}
+			w.Rooms[1].Exits[0].Door = &Door{Name: ""}
+		}, "door name: empty"},
+		{"newline name", func(w *World) {
+			w.Rooms[0].Exits[0].Door = &Door{Name: "oak\ndoor"}
+			w.Rooms[1].Exits[0].Door = &Door{Name: "oak\ndoor"}
+		}, "not a single line"},
+		{"long name", func(w *World) {
+			long := strings.Repeat("x", 481)
+			w.Rooms[0].Exits[0].Door = &Door{Name: long}
+			w.Rooms[1].Exits[0].Door = &Door{Name: long}
+		}, "want ≤480"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := doored() // the door base — each case mutates one rule-11 property
+			tc.mutate(w)
+			if errs := Validate(w); !hasErr(errs, tc.want) {
+				t.Errorf("errs = %v, want one containing %q", errs, tc.want)
+			}
+		})
+	}
+}
+
+// D7b §7.5 rule 11 extension: door.key — an existing itemtype slug,
+// the same key on both sides of the link.
+func TestValidateRule11DoorKey(t *testing.T) {
+	keyed := func() *World {
+		w := validWorld()
+		w.Rooms[0].Exits[0].Door = &Door{Name: "oak door", Key: "brass-token"}
+		w.Rooms[1].Exits[0].Door = &Door{Name: "oak door", Key: "brass-token"}
+		return w
+	}
+	if errs := Validate(keyed()); len(errs) != 0 {
+		t.Fatalf("valid keyed doors refused: %v", errs)
+	}
+	// A door without a key is fine (not lockable).
+	w := validWorld()
+	w.Rooms[0].Exits[0].Door = &Door{Name: "oak door"}
+	w.Rooms[1].Exits[0].Door = &Door{Name: "oak door"}
+	if errs := Validate(w); len(errs) != 0 {
+		t.Errorf("keyless doors refused: %v", errs)
+	}
+
+	cases := []struct {
+		name   string
+		mutate func(*World)
+		want   string
+	}{
+		{"unknown key", func(w *World) {
+			w.Rooms[0].Exits[0].Door = &Door{Name: "oak door", Key: "no-such-item"}
+			w.Rooms[1].Exits[0].Door = &Door{Name: "oak door", Key: "no-such-item"}
+		}, "is not an itemtype"},
+		{"asymmetric keys", func(w *World) {
+			w.Rooms[0].Exits[0].Door = &Door{Name: "oak door", Key: "brass-token"}
+			w.Rooms[1].Exits[0].Door = &Door{Name: "oak door", Key: "rusty-key"}
+		}, "keys must be symmetric"},
+		{"key on one side", func(w *World) {
+			w.Rooms[0].Exits[0].Door = &Door{Name: "oak door", Key: "brass-token"}
+			w.Rooms[1].Exits[0].Door = &Door{Name: "oak door"}
+		}, "keys must be symmetric"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := validWorld()
+			tc.mutate(w)
+			if errs := Validate(w); !hasErr(errs, tc.want) {
+				t.Errorf("errs = %v, want one containing %q", errs, tc.want)
+			}
+		})
+	}
+}
+
+// Q3b §7.5 rule 12: quest structure — giver reference, non-empty
+// steps, the closed kind vocabulary, per-kind target references,
+// count ≥ 1 on kill/acquire only, reward marks ≥ 1 when present.
+// (Id slug, uniqueness and name are rules 1 and 2; unknown keys and
+// the repeatable bool are decode-time §7.1.)
+func TestValidateRule12Quests(t *testing.T) {
+	intPtr := func(i int) *int { return &i }
+	// The positive base: one full quest (§9.2 example shape) plus a
+	// minimal one — no reward, no count, repeatable absent.
+	questWorld := func() *World {
+		w := validWorld()
+		w.Quests = []Quest{
+			{
+				ID: "q-depot-haul", Name: "A Haul for the Depot", Giver: "factor",
+				Steps: []QuestStep{
+					{Kind: StepGoto, Target: "exchange"},
+					{Kind: StepKill, Target: "factor", Count: intPtr(2)},
+					{Kind: StepAcquire, Target: "brass-token"},
+					{Kind: StepTalk, Target: "factor"},
+				},
+				Reward: &QuestReward{Marks: 120},
+			},
+			{
+				ID: "q-minimal", Name: "Minimal", Giver: "factor",
+				Steps: []QuestStep{{Kind: StepAcquire, Target: "brass-token"}},
+			},
+		}
+		return w
+	}
+	if errs := Validate(questWorld()); len(errs) != 0 {
+		t.Fatalf("valid quests refused: %v", errs)
+	}
+
+	cases := []struct {
+		name   string
+		mutate func(*World)
+		want   string
+	}{
+		{"giver not a chartype", func(w *World) {
+			w.Quests[0].Giver = "ghost"
+		}, `giver "ghost" is not a chartype`},
+		{"empty steps", func(w *World) {
+			w.Quests[0].Steps = nil
+		}, `steps must be a non-empty array`},
+		{"invalid kind", func(w *World) {
+			w.Quests[0].Steps[0].Kind = "deliver"
+		}, `invalid kind "deliver"`},
+		{"goto target not a room", func(w *World) {
+			w.Quests[0].Steps[0].Target = "nowhere"
+		}, `target "nowhere" is not a room`},
+		{"kill target not a chartype", func(w *World) {
+			w.Quests[0].Steps[1].Target = "ghost"
+		}, `target "ghost" is not a chartype`},
+		{"acquire target not an itemtype", func(w *World) {
+			w.Quests[0].Steps[2].Target = "ghost"
+		}, `target "ghost" is not an itemtype`},
+		{"talk target not a chartype", func(w *World) {
+			w.Quests[0].Steps[3].Target = "ghost"
+		}, `target "ghost" is not a chartype`},
+		{"count on goto", func(w *World) {
+			w.Quests[0].Steps[0].Count = intPtr(1)
+		}, `count only on kill or acquire`},
+		{"count on talk", func(w *World) {
+			w.Quests[0].Steps[3].Count = intPtr(1)
+		}, `count only on kill or acquire`},
+		{"count zero", func(w *World) {
+			w.Quests[0].Steps[1].Count = intPtr(0)
+		}, `count 0 must be >= 1`},
+		{"count negative", func(w *World) {
+			w.Quests[0].Steps[1].Count = intPtr(-1)
+		}, `count -1 must be >= 1`},
+		{"reward marks zero", func(w *World) {
+			w.Quests[0].Reward.Marks = 0
+		}, `reward marks 0 must be >= 1`},
+		{"reward marks negative", func(w *World) {
+			w.Quests[0].Reward.Marks = -5
+		}, `reward marks -5 must be >= 1`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := questWorld()
+			tc.mutate(w)
+			if errs := Validate(w); !hasErr(errs, tc.want) {
+				t.Errorf("errs = %v, want one containing %q", errs, tc.want)
+			}
+		})
+	}
 }

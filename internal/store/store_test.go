@@ -1,6 +1,7 @@
 package store
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -470,5 +471,382 @@ func TestLoadCharacterBinding(t *testing.T) {
 	}
 	if got := s3.State().Accounts["alice"].Character; got != "ch_ok" {
 		t.Errorf("binding after round-trip = %q, want ch_ok", got)
+	}
+}
+
+// D2 §4.2: the away field is additive — omitempty keeps the v1 file
+// shape for characters without one, and an old record (no away key)
+// decodes as not-away.
+func TestCharacterAwayJSON(t *testing.T) {
+	b, err := json.Marshal(Character{ID: "c1", Name: "alice", Room: "exchange"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "away") {
+		t.Errorf("empty away must be omitted: %s", b)
+	}
+	b, err = json.Marshal(Character{ID: "c1", Name: "alice", Away: "back later"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"away":"back later"`) {
+		t.Errorf("set away missing from JSON: %s", b)
+	}
+	var old Character
+	if err := json.Unmarshal([]byte(`{"id":"c1","name":"alice","room":"exchange","hp":1}`), &old); err != nil {
+		t.Fatalf("old-shape decode: %v", err)
+	}
+	if old.Away != "" {
+		t.Errorf("old record away = %q, want empty (not away)", old.Away)
+	}
+}
+
+// D3 §4.2: description and attributes are additive omitempty fields —
+// absent for characters without them (v1 file shape unchanged) and
+// an old record decodes with neither.
+func TestCharacterPresentationJSON(t *testing.T) {
+	b, err := json.Marshal(Character{ID: "c1", Name: "alice", Room: "exchange"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "description") || strings.Contains(string(b), "attributes") {
+		t.Errorf("empty presentation fields must be omitted: %s", b)
+	}
+	b, err = json.Marshal(Character{
+		ID: "c1", Name: "alice",
+		Description: "quiet and watchful",
+		Attributes:  map[string]string{"lore": "quiet"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"description":"quiet and watchful"`) ||
+		!strings.Contains(string(b), `"attributes":{"lore":"quiet"}`) {
+		t.Errorf("presentation fields missing from JSON: %s", b)
+	}
+	var old Character
+	if err := json.Unmarshal([]byte(`{"id":"c1","name":"alice","room":"exchange","hp":1}`), &old); err != nil {
+		t.Fatalf("old-shape decode: %v", err)
+	}
+	if old.Description != "" || old.Attributes != nil {
+		t.Errorf("old record = desc %q attrs %v, want neither", old.Description, old.Attributes)
+	}
+}
+
+// D9a §4.2: last_paged is an additive omitempty character field —
+// absent when unset (v1 shape unchanged) and an old record decodes
+// with no last pager.
+func TestCharacterLastPagedJSON(t *testing.T) {
+	b, err := json.Marshal(Character{ID: "c1", Name: "alice", Room: "exchange"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "last_paged") {
+		t.Errorf("empty last_paged must be omitted: %s", b)
+	}
+	b, err = json.Marshal(Character{ID: "c1", Name: "alice", LastPaged: "ch_bob"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"last_paged":"ch_bob"`) {
+		t.Errorf("set last_paged missing from JSON: %s", b)
+	}
+	var old Character
+	if err := json.Unmarshal([]byte(`{"id":"c1","name":"alice","room":"exchange","hp":1}`), &old); err != nil {
+		t.Fatalf("old-shape decode: %v", err)
+	}
+	if old.LastPaged != "" {
+		t.Errorf("old record last_paged = %q, want empty", old.LastPaged)
+	}
+}
+
+// D9b §4.2: page_blocked is an additive omitempty bool — absent when
+// false (v1 shape unchanged) and an old record decodes with pages
+// accepted.
+func TestCharacterPageBlockedJSON(t *testing.T) {
+	b, err := json.Marshal(Character{ID: "c1", Name: "alice", Room: "exchange"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "page_blocked") {
+		t.Errorf("false page_blocked must be omitted: %s", b)
+	}
+	b, err = json.Marshal(Character{ID: "c1", Name: "alice", PageBlocked: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"page_blocked":true`) {
+		t.Errorf("page_blocked true missing from JSON: %s", b)
+	}
+	var old Character
+	if err := json.Unmarshal([]byte(`{"id":"c1","name":"alice","room":"exchange","hp":1}`), &old); err != nil {
+		t.Fatalf("old-shape decode: %v", err)
+	}
+	if old.PageBlocked {
+		t.Error("old record page_blocked = true, want false (pages accepted)")
+	}
+}
+
+// D10a §4.2: channels is an additive omitempty map — absent when
+// empty (v1 shape unchanged), membership (id → title) survives a JSON
+// round trip, and an old record decodes with no memberships.
+func TestCharacterChannelsJSON(t *testing.T) {
+	b, err := json.Marshal(Character{ID: "c1", Name: "alice", Room: "exchange"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "channels") {
+		t.Errorf("empty channels must be omitted: %s", b)
+	}
+	in := Character{ID: "c1", Name: "alice", Channels: map[string]string{"ooc": "", "tech": "op"}}
+	b, err = json.Marshal(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"channels":{"ooc":"","tech":"op"}`) {
+		t.Errorf("channels missing or reordered from JSON: %s", b)
+	}
+	var back Character
+	if err := json.Unmarshal(b, &back); err != nil {
+		t.Fatalf("round-trip decode: %v", err)
+	}
+	if len(back.Channels) != 2 || back.Channels["ooc"] != "" || back.Channels["tech"] != "op" {
+		t.Errorf("round-trip channels = %+v, want both memberships", back.Channels)
+	}
+	var old Character
+	if err := json.Unmarshal([]byte(`{"id":"c1","name":"alice","room":"exchange","hp":1}`), &old); err != nil {
+		t.Fatalf("old-shape decode: %v", err)
+	}
+	if old.Channels != nil {
+		t.Errorf("old record channels = %+v, want nil (in no channels)", old.Channels)
+	}
+}
+
+// D12 §4.2: sdesc is an additive omitempty character field — absent
+// when unset (v1 shape unchanged, no sdesc key on an old state file)
+// and an old record decodes with no sdesc.
+func TestCharacterSdescJSON(t *testing.T) {
+	b, err := json.Marshal(Character{ID: "c1", Name: "alice", Room: "exchange"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "sdesc") {
+		t.Errorf("empty sdesc must be omitted: %s", b)
+	}
+	b, err = json.Marshal(Character{ID: "c1", Name: "alice", Sdesc: "tall clerk"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"sdesc":"tall clerk"`) {
+		t.Errorf("set sdesc missing from JSON: %s", b)
+	}
+	var old Character
+	if err := json.Unmarshal([]byte(`{"id":"c1","name":"alice","room":"exchange","hp":1}`), &old); err != nil {
+		t.Fatalf("old-shape decode: %v", err)
+	}
+	if old.Sdesc != "" {
+		t.Errorf("old record sdesc = %q, want empty", old.Sdesc)
+	}
+}
+
+// D11a §4.2: mail is an additive omitempty top-level array — an old
+// state (no mail key) decodes as an empty mailbox, a populated
+// mailbox round-trips field-for-field, and an empty one never
+// reaches the file (v1 shape unchanged).
+func TestStateMailJSON(t *testing.T) {
+	// Old state: the key is absent → empty mailbox, no error.
+	old, err := decodeState([]byte(`{"version":1,"next_seq":1,"tick":0,` +
+		`"accounts":{},"characters":{},"items":[],"notices":[]}`))
+	if err != nil {
+		t.Fatalf("old state decode: %v", err)
+	}
+	if len(old.Mail) != 0 {
+		t.Errorf("old state mail = %+v, want empty", old.Mail)
+	}
+
+	// Round trip: every field survives, read flag included.
+	at := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	in := State{
+		Version: Version,
+		Mail: []MailMessage{
+			{ID: "m_a1b2c3d4e5f60718", From: "ch_aaa", To: "ch_vic",
+				Subject: "Hi", Text: "Are you there?", At: at},
+			{ID: "m_1122334455667788", From: "ch_vic", To: "ch_aaa",
+				Subject: "Re: Hi", Text: "Yes.", At: at, Read: true},
+		},
+	}
+	b, err := json.Marshal(&in)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if !strings.Contains(string(b), `"mail":[`) {
+		t.Errorf("mail array missing from JSON: %s", b)
+	}
+	var back State
+	if err := json.Unmarshal(b, &back); err != nil {
+		t.Fatalf("round-trip decode: %v", err)
+	}
+	if len(back.Mail) != 2 {
+		t.Fatalf("round-trip mail = %d records, want 2", len(back.Mail))
+	}
+	got := back.Mail[0]
+	if got.ID != "m_a1b2c3d4e5f60718" || got.From != "ch_aaa" || got.To != "ch_vic" ||
+		got.Subject != "Hi" || got.Text != "Are you there?" || got.Read {
+		t.Errorf("record 0 = %+v", got)
+	}
+	if !got.At.Equal(at) {
+		t.Errorf("at = %v, want %v", got.At, at)
+	}
+	if !back.Mail[1].Read {
+		t.Errorf("record 1 read = false, want true")
+	}
+
+	// Empty mailbox: the key is absent (v1 file shape unchanged).
+	empty, err := json.Marshal(&State{Version: Version})
+	if err != nil {
+		t.Fatalf("marshal empty: %v", err)
+	}
+	if strings.Contains(string(empty), "mail") {
+		t.Errorf("empty mailbox must be omitted: %s", empty)
+	}
+}
+
+// D11a §4.2: MailAtCap counts only the recipient's own records — 49
+// is below the cap, 50 is at it, another recipient is unaffected.
+func TestMailAtCap(t *testing.T) {
+	var st State
+	for i := 0; i < 49; i++ {
+		st.Mail = append(st.Mail, MailMessage{ID: "m_x", To: "ch_b"})
+	}
+	st.Mail = append(st.Mail, MailMessage{ID: "m_y", To: "ch_other"})
+	if st.MailAtCap("ch_b") {
+		t.Error("49 messages: MailAtCap = true, want false")
+	}
+	if st.MailAtCap("ch_c") {
+		t.Error("empty mailbox: MailAtCap = true, want false")
+	}
+	st.Mail = append(st.Mail, MailMessage{ID: "m_z", To: "ch_b"})
+	if !st.MailAtCap("ch_b") {
+		t.Error("50 messages: MailAtCap = false, want true")
+	}
+	if st.MailAtCap("ch_other") {
+		t.Error("1 message: MailAtCap = true, want false")
+	}
+}
+
+// Q2b §4.2: quests is an additive omitempty character field — absent
+// when unset (v1 file shape unchanged), an accepted record carries
+// status with step/progress (absent = 0, so 0 is never written), a
+// completed record carries status alone, and an old state file
+// decodes with no quests.
+func TestCharacterQuestsJSON(t *testing.T) {
+	b, err := json.Marshal(Character{ID: "c1", Name: "alice", Room: "exchange"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "quests") {
+		t.Errorf("empty quests must be omitted: %s", b)
+	}
+
+	in := Character{ID: "c1", Name: "alice", Room: "exchange", Quests: map[string]*QuestState{
+		"q-haul": {Status: QuestAccepted, Step: 2, Progress: 1},
+		"q-cull": {Status: QuestCompleted},
+		"q-new":  {Status: QuestAccepted}, // step 0, progress 0: absent
+	}}
+	b, err = json.Marshal(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`"q-haul":{"status":"accepted","step":2,"progress":1}`,
+		`"q-cull":{"status":"completed"}`,
+		`"q-new":{"status":"accepted"}`,
+	} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("quests JSON missing %s:\n%s", want, b)
+		}
+	}
+	if strings.Contains(string(b), `"q-cull":{"status":"completed","step"`) {
+		t.Errorf("completed record must carry status alone:\n%s", b)
+	}
+
+	var back Character
+	if err := json.Unmarshal(b, &back); err != nil {
+		t.Fatalf("round-trip decode: %v", err)
+	}
+	qs := back.Quests["q-haul"]
+	if qs == nil || qs.Status != QuestAccepted || qs.Step != 2 || qs.Progress != 1 {
+		t.Errorf("round-trip q-haul = %+v, want accepted step 2 progress 1", qs)
+	}
+	if qs = back.Quests["q-cull"]; qs == nil || qs.Status != QuestCompleted || qs.Step != 0 {
+		t.Errorf("round-trip q-cull = %+v, want completed status alone", qs)
+	}
+	if qs = back.Quests["q-new"]; qs == nil || qs.Status != QuestAccepted || qs.Step != 0 {
+		t.Errorf("round-trip q-new = %+v, want accepted with absent step/progress = 0", qs)
+	}
+
+	var old Character
+	if err := json.Unmarshal([]byte(`{"id":"c1","name":"alice","room":"exchange","hp":1}`), &old); err != nil {
+		t.Fatalf("old-shape decode: %v", err)
+	}
+	if old.Quests != nil {
+		t.Errorf("old record quests = %+v, want nil (no quest state)", old.Quests)
+	}
+}
+
+// Q2b §4.3 fail-closed: a quest key must name a content quest, the
+// status must be one of the two persisted values, step/progress may
+// never be negative — one problem per line, and a valid quest state
+// loads untouched.
+func TestLoadQuestRefsFailClosed(t *testing.T) {
+	world := testWorld()
+	world.Quests = []content.Quest{{
+		ID: "q-haul", Name: "A Haul", Giver: "factor",
+		Steps: []content.QuestStep{{Kind: content.StepGoto, Target: "gate"}},
+	}}
+	charBody := func(quests string) string {
+		return `{"version":1,"next_seq":0,"tick":0,"accounts":{},` +
+			`"characters":{"ch_ok":{"id":"ch_ok","name":"alice","chartype":"","room":"exchange",` +
+			`"hp":1,"max_hp":1,"level":1,"xp":0,"marks":0,"dead":false,"respawn_at":0,` +
+			`"quests":` + quests + `}},"items":[],"notices":[]}`
+	}
+
+	// Fail closed: every quest problem travels in one error.
+	dir := t.TempDir()
+	bad := charBody(`{"q-ghost":{"status":"accepted"},"q-bad":{"status":"failed"},` +
+		`"q-neg":{"status":"accepted","step":-1}}`)
+	if err := os.WriteFile(filepath.Join(dir, stateFile), []byte(bad), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := New(dir)
+	err := s.Load(world)
+	if err == nil {
+		t.Fatal("bad quest references: Load succeeded, want fail closed")
+	}
+	for _, want := range []string{
+		`character "ch_ok": quest "q-ghost" does not exist`,
+		`character "ch_ok": quest "q-bad": invalid status "failed"`,
+		`character "ch_ok": quest "q-neg": negative step/progress -1/0`,
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error missing %q:\n%s", want, err)
+		}
+	}
+	if s.State() != nil {
+		t.Error("failed Load must install no state")
+	}
+
+	// A valid accepted record loads as written.
+	good := charBody(`{"q-haul":{"status":"accepted","step":0,"progress":0}}`)
+	if err := os.WriteFile(filepath.Join(dir, stateFile), []byte(good), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s = New(dir)
+	if err := s.Load(world); err != nil {
+		t.Fatalf("valid quest state refused: %v", err)
+	}
+	qs := s.State().Characters["ch_ok"].Quests["q-haul"]
+	if qs == nil || qs.Status != QuestAccepted {
+		t.Errorf("loaded quest = %+v, want accepted", qs)
 	}
 }

@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/lee8oi/peermoor/internal/store"
-	"github.com/lee8oi/peermoor/ws"
+	ws "github.com/lee8oi/websockets"
 )
 
 // wsTestServer serves only /ws over the same Server the text tests

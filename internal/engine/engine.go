@@ -63,6 +63,10 @@ type Outcome struct {
 	Lines      []string
 	AfterLines []string
 	Quit       bool
+	// Dirty marks a state mutation that emitted no events (D2
+	// `away`): the tick must still commit, publish and save, or the
+	// change would not reach state.json.
+	Dirty bool
 }
 
 // HandlerFunc is the engine-side verb handler (§4.6). charID is the
@@ -70,7 +74,7 @@ type Outcome struct {
 // goroutine inside the drain phase — they mutate the world directly
 // and return events; the engine assigns seq and delivers after
 // commit. They never format prose themselves: read-side verbs build
-// their Lines with internal/render shapes. All 16 slice verbs are
+// their Lines with internal/render shapes. All 40 slice verbs are
 // wired in DefaultHandlers; a handler missing from the map is a
 // startup error (SetHandlers refuses it), never a nil call at
 // dispatch.
@@ -135,7 +139,7 @@ type Engine struct {
 	rng      *rand.Rand
 	reg      *verbs.Registry
 	pub      Publisher
-	handlers map[string]HandlerFunc // all 16 slice verbs, installed by New
+	handlers map[string]HandlerFunc // all 40 slice verbs, installed by New
 
 	// World-runtime state: tick-goroutine owned (or the single test
 	// goroutine when the loop is not running).
@@ -143,6 +147,23 @@ type Engine struct {
 	// online holds connected character ids in connection order —
 	// who (§5.7) lists them in exactly this order.
 	online []string
+	// presenceMu guards lastInput and ignore: both are written by the
+	// tick goroutine (drain, push) and by the inline Connect and
+	// Disconnect path, which runs on the caller's goroutine while the
+	// loop is not (yet) running (D2 §3.9).
+	presenceMu sync.Mutex
+	// lastInput records, per connected character, the wall-clock time
+	// their session last submitted an input line (any line, including
+	// a refusal) — D2 §3.9 idle for `who`. Runtime-only, never
+	// persisted; cleared on connect (a fresh session has no record)
+	// and on disconnect. Guarded by presenceMu.
+	lastInput map[string]time.Time
+	// ignore holds D2 §3.9 session-local ignore lists keyed by
+	// character id: display names in insertion order. Runtime-only,
+	// cleared on connect and disconnect; filters chat.spoken and
+	// emote.performed at push for that session only. Guarded by
+	// presenceMu.
+	ignore map[string][]string
 	// deferred holds intent replies that wait on this tick's publish
 	// (creation, §4.12.2: callers must not see the character before
 	// the snapshot does). Tick-goroutine owned; flushed on commit.
@@ -237,6 +258,8 @@ func New(st *store.State, world *content.World, log *event.Log, persist *store.S
 		rng:       rand.New(rand.NewPCG(seed, seed^0x9E3779B97F4A7C15)),
 		reg:       verbs.Default,
 		sinks:     map[*Sink]string{},
+		lastInput: map[string]time.Time{},
+		ignore:    map[string][]string{},
 		submits:   make(chan submit, submitBuffer),
 		stop:      make(chan struct{}),
 		loopDone:  make(chan struct{}),
@@ -254,6 +277,18 @@ func New(st *store.State, world *content.World, log *event.Log, persist *store.S
 	if seedNPCs(st, world) && persist != nil {
 		persist.MarkDirty()
 	}
+	// D6a §4.15.4: absent hunger/thirst decode as 0 (omitempty
+	// never writes 0 — a saved empty counter reloads as absent);
+	// boot the default of 100 onto every record. Live 0s only arise
+	// from the clock after this point.
+	for _, c := range st.Characters {
+		if c.Hunger == 0 {
+			c.Hunger = 100
+		}
+		if c.Thirst == 0 {
+			c.Thirst = 100
+		}
+	}
 	// The loaded state is the world at boot: publish it once so
 	// readers (the transport's room blocks, §5.5) never see a nil
 	// snapshot. Later publishes happen only on dirty commits.
@@ -262,7 +297,7 @@ func New(st *store.State, world *content.World, log *event.Log, persist *store.S
 }
 
 // SetHandlers replaces the handler map after validating it against
-// the engine's verb registry (§4.6): every verb — all 16 slice verbs
+// the engine's verb registry (§4.6): every verb — all 40 slice verbs
 // — must have a non-nil handler, so a missing one fails at startup
 // instead of at dispatch. On error the engine keeps its current
 // handlers. Set it before Run.
@@ -394,6 +429,11 @@ func (e *Engine) connectNow(charID string) (string, []string, []event.Event, boo
 	if !slices.Contains(e.online, charID) {
 		e.online = append(e.online, charID)
 	}
+	// A connect is a fresh session (D2 §3.9): no recorded input yet
+	// (the idle annotation waits for the first line) and no ignore
+	// list (session-local — a takeover replaces the old session,
+	// which never Disconnects, §5.1).
+	e.clearSessionRecords(charID)
 	// Every Connect intent emits (§4.14.3): a takeover re-connects
 	// an already-online character and the room hears the new
 	// session; the replaced session never Disconnects (§5.1).
@@ -420,6 +460,8 @@ func (e *Engine) disconnectNow(charID string) []event.Event {
 		})
 	}
 	e.online = slices.DeleteFunc(e.online, func(id string) bool { return id == charID })
+	// Session-local presence records die with the session (D2 §3.9).
+	e.clearSessionRecords(charID)
 	if c, ok := e.st.Characters[charID]; ok && c.Guest {
 		delete(e.st.Characters, charID)
 	}
@@ -510,10 +552,11 @@ func (e *Engine) closeSinks() {
 // --- Step: one logical tick ------------------------------------------------
 
 // Step runs one logical tick of 100 ms of world time (§4.7): no
-// clock, no sleep. Order is fixed (§4.6): drain submits → combat
-// rounds → respawns → commit → publish → push. A dirty tick commits
-// exactly once: one snapshot publish, one push, one save. Returns the
-// save error of a dirty tick, if any.
+// clock, no sleep. Order is fixed (§4.6): drain submits → sight →
+// combat rounds → respawns → voice → hunger → patrol → stamp →
+// commit → publish → push. A dirty tick commits exactly once: one
+// snapshot publish, one push, one save. Returns the save error of a
+// dirty tick, if any.
 func (e *Engine) Step() error {
 	if e.stepHook != nil {
 		e.stepHook()
@@ -548,6 +591,21 @@ func (e *Engine) Step() error {
 
 	// 3. respawns (600-tick deadlines).
 	evs, d = e.respawnTick()
+	tickEvents = append(tickEvents, evs...)
+	dirty = dirty || d
+
+	// 3c. voice (D5 §4.15.3): NPC ambient + dialogue — after the
+	// respawns (a chart respawned this tick may speak), before the
+	// patrol (it speaks in the room it stood in, then steps). Replies
+	// follow the say's own event in this tick's emission order.
+	evs, d = e.voicePhase(tickEvents)
+	tickEvents = append(tickEvents, evs...)
+	dirty = dirty || d
+
+	// 3d. hunger (D6a §4.15.4): player counters on the 600-tick
+	// cadence — after voice, before patrol; no event, but a change
+	// marks the tick dirty so the save keeps it.
+	evs, d = e.hungerPhase()
 	tickEvents = append(tickEvents, evs...)
 	dirty = dirty || d
 
@@ -642,6 +700,11 @@ func (e *Engine) drainOne(s submit) ([]event.Event, bool) {
 		return nil, false
 	}
 	charID := e.sinkChar(s.sink)
+	// D2 §3.9 idle: every submitted line counts — refusals too —
+	// stamped when the tick drains it (≤ 100 ms after submit).
+	if charID != "" {
+		e.stampInput(charID)
+	}
 	actor, ok := e.st.Characters[charID]
 	if !ok {
 		s.sink.Enqueue(Item{Refusal: verbs.RefusalUnknown})
@@ -655,7 +718,7 @@ func (e *Engine) drainOne(s submit) ([]event.Event, bool) {
 	}
 	h := e.handlers[p.Verb.Name]
 	if h == nil {
-		// Startup invariant (§4.6): New installs all 16 and
+		// Startup invariant (§4.6): New installs all 40 and
 		// SetHandlers refuses a partial map, so dispatch never
 		// reaches here. Defensive refusal, never a nil call.
 		s.sink.Enqueue(Item{Refusal: verbs.RefusalUnknown})
@@ -677,13 +740,83 @@ func (e *Engine) drainOne(s submit) ([]event.Event, bool) {
 	if out.Quit {
 		s.sink.Close()
 	}
-	return out.Events, len(out.Events) > 0
+	// A dirty outcome (D2 `away`: state changed, no event) commits
+	// and saves like an emitted event would (§4.2 save discipline).
+	return out.Events, len(out.Events) > 0 || out.Dirty
 }
 
 func (e *Engine) sinkChar(s *Sink) string {
 	e.sinkMu.Lock()
 	defer e.sinkMu.Unlock()
 	return e.sinks[s]
+}
+
+// --- presence records (D2 §3.9, guarded by presenceMu) ----------------------
+
+// stampInput records a submitted input line for charID's idle clock.
+func (e *Engine) stampInput(charID string) {
+	e.presenceMu.Lock()
+	e.lastInput[charID] = time.Now()
+	e.presenceMu.Unlock()
+}
+
+// clearSessionRecords drops a character's session-local presence
+// records: called on connect (fresh session) and on disconnect.
+func (e *Engine) clearSessionRecords(charID string) {
+	e.presenceMu.Lock()
+	delete(e.lastInput, charID)
+	delete(e.ignore, charID)
+	e.presenceMu.Unlock()
+}
+
+// idleSince returns charID's last recorded input time (ok=false when
+// the session has no record yet — never annotated, D2 §3.9).
+func (e *Engine) idleSince(charID string) (time.Time, bool) {
+	e.presenceMu.Lock()
+	defer e.presenceMu.Unlock()
+	t, ok := e.lastInput[charID]
+	return t, ok
+}
+
+// ignoreList returns a copy of charID's ignore list (insertion order).
+func (e *Engine) ignoreList(charID string) []string {
+	e.presenceMu.Lock()
+	defer e.presenceMu.Unlock()
+	return append([]string(nil), e.ignore[charID]...)
+}
+
+// addIgnore appends name to charID's ignore list; reports false when
+// already ignored (a silent no-op, D2 §3.9).
+func (e *Engine) addIgnore(charID, name string) bool {
+	e.presenceMu.Lock()
+	defer e.presenceMu.Unlock()
+	for _, n := range e.ignore[charID] {
+		if strings.EqualFold(n, name) {
+			return false
+		}
+	}
+	e.ignore[charID] = append(e.ignore[charID], name)
+	return true
+}
+
+// removeIgnore drops name from charID's ignore list (case-insensitive);
+// reports false when it was not listed.
+func (e *Engine) removeIgnore(charID, name string) bool {
+	e.presenceMu.Lock()
+	defer e.presenceMu.Unlock()
+	list := e.ignore[charID]
+	for i, n := range list {
+		if strings.EqualFold(n, name) {
+			list = append(list[:i], list[i+1:]...)
+			if len(list) == 0 {
+				delete(e.ignore, charID)
+			} else {
+				e.ignore[charID] = list
+			}
+			return true
+		}
+	}
+	return false
 }
 
 // --- combat (§4.7 round = 10 ticks, §4.9.2 hit 3 in 4) --------------------
@@ -806,6 +939,10 @@ func (e *Engine) fightRound(eng *engagement) ([]event.Event, bool) {
 			// in the same round — xp_gained, the level-up loop, then
 			// a chart's drops — all stamped with this tick's commit.
 			evs = append(evs, e.killRewards(striker, other)...)
+			// Q2b §9.2: the kill trigger (combat phase) — the killer
+			// alone is credited; a player victim matches no step.
+			qevs, _ := e.questFireKill(striker, other)
+			evs = append(evs, qevs...)
 			return evs, true
 		}
 	}
@@ -994,14 +1131,44 @@ func (e *Engine) push(evs []event.Event) {
 		if !ok {
 			continue
 		}
-		obs := event.Observer{ID: charID, Room: c.Room}
+		obs := event.Observer{ID: charID, Room: c.Room, Channels: c.Channels}
 		for i := range evs {
 			if event.Sees(evs[i], obs) {
+				// D2 §3.9 / D8 / D10b: an ignored character's
+				// chat.spoken, emote.performed, chat.whispered and
+				// channel.spoken never reach this session —
+				// delivery filter only; the log and journal keep
+				// the event, and other sessions are unaffected.
+				// You never filter your own speech.
+				if charID != evs[i].Actor.ID && e.ignoredSpeech(charID, evs[i]) {
+					continue
+				}
 				ev := evs[i]
 				sink.Enqueue(Item{Event: &ev})
 			}
 		}
 	}
+}
+
+// ignoredSpeech reports whether ev is an ignored character's speech
+// event for this session's ignore list (D2 §3.9, D8, D10b).
+// chat.spoken, emote.performed, chat.whispered and channel.spoken are
+// filtered; the list compares display names case-insensitively.
+func (e *Engine) ignoredSpeech(charID string, ev event.Event) bool {
+	switch ev.Type {
+	case event.TypeChatSpoken, event.TypeEmotePerformed, event.TypeChatWhispered,
+		event.TypeChannelSpoken:
+	default:
+		return false
+	}
+	e.presenceMu.Lock()
+	defer e.presenceMu.Unlock()
+	for _, name := range e.ignore[charID] {
+		if strings.EqualFold(name, ev.Actor.Name) {
+			return true
+		}
+	}
+	return false
 }
 
 // refOf builds the character Ref of an emitted event (§2.2).

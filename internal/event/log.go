@@ -107,21 +107,32 @@ func (l *Log) Since(after uint64) []Event {
 
 // Observer is a read-side viewer: a session bound to a character id
 // and currently standing in a room. The zero Observer (no character,
-// no room) is a bare attached session.
+// no room) is a bare attached session. Channels (D10b) is the
+// subscriber's channel membership — channel id → title, engine-filled
+// from Character.channels; a nil map means the viewer belongs to no
+// channel, so the `channel` audience delivers nothing to it.
 type Observer struct {
-	ID   string // character instance id; "" if none
-	Room string // room the observer is currently in
+	ID       string            // character instance id; "" if none
+	Room     string            // room the observer is currently in
+	Channels map[string]string // D10b: channel id → membership title
 }
 
 // Sees applies the §2.3 audience rule for ev's type to obs. Audience
 // comes from the fixed per-type table, never from the event, and the
 // answer does not depend on how obs is implemented — only on ids and
-// rooms. Unknown types are outside the contract and are not delivered.
+// rooms (and, for `channel`, the observer's channel set). Unknown
+// types are outside the contract and are not delivered.
 //
 //   - world: every attached session sees it;
 //   - actor: only the session of the event's recipient — the actor
 //     when set, otherwise the subject (character.xp_gained has no
 //     actor; its subject is the character who gained the xp);
+//   - subject (D9a): only the subject's session — never the actor's
+//     and never the room's (page.sent, mail.sent);
+//   - channel (D10b): only a session whose character is subscribed
+//     to data `channel` (channel.spoken) — membership, not room; the
+//     actor is included exactly when subscribed (they must be, to
+//     speak), and a non-subscriber never sees it;
 //   - room: every session currently in ev.Room, and always the actor
 //     (who gets the self view, whatever room they are in).
 func Sees(ev Event, obs Observer) bool {
@@ -138,6 +149,18 @@ func Sees(ev Event, obs Observer) bool {
 			id = ev.Subject.ID
 		}
 		return obs.ID != "" && obs.ID == id
+	case AudienceSubject:
+		return obs.ID != "" && obs.ID == ev.Subject.ID
+	case AudienceChannel:
+		if obs.ID == "" {
+			return false
+		}
+		ch, _ := ev.Data["channel"].(string)
+		if ch == "" {
+			return false
+		}
+		_, member := obs.Channels[ch]
+		return member
 	case AudienceRoom:
 		if obs.ID != "" && obs.ID == ev.Actor.ID {
 			return true // self view for the actor

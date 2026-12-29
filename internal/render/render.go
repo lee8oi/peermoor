@@ -87,9 +87,67 @@ func Lines(ev event.Event, obs Observer, snap Snapshot) []string {
 		}
 		return []string{ev.Actor.Name + ` says, "` + str(ev, "text") + `"`}
 
+	case event.TypeChatWhispered:
+		// D8 three views: whisperer (second), subject, others (no text).
+		if second {
+			return []string{"You whisper to " + ev.Subject.Name + ": " + str(ev, "text")}
+		}
+		if obs.ID != "" && obs.ID == ev.Subject.ID {
+			return []string{ev.Actor.Name + " whispers to you: " + str(ev, "text")}
+		}
+		return []string{ev.Actor.Name + " whispers to " + ev.Subject.Name + "."}
+
+	case event.TypePageSent:
+		// D9a: audience subject — only the recipient's session Sees
+		// this event. The actor's `You page …` is a session-only
+		// Outcome.Lines from the handler (never rendered here in
+		// delivery); the second branch is defensive for the table test.
+		if second {
+			return []string{"You page " + ev.Subject.Name + ": " + str(ev, "text")}
+		}
+		if obs.ID != "" && obs.ID == ev.Subject.ID {
+			return []string{ev.Actor.Name + " pages you: " + str(ev, "text")}
+		}
+		return nil // no room/world view
+
+	case event.TypeChannelSpoken:
+		// D10b §5.6: audience channel — the speaker (when
+		// subscribed) gets the actor line, every other subscriber
+		// the third-person line, prefixed with the speaker's title
+		// when the optional data `title` is present (baked in at
+		// emit; absent = no prefix).
+		name := channelName(snap, str(ev, "channel"))
+		if second {
+			return []string{"You channel " + name + ": " + str(ev, "text")}
+		}
+		line := ev.Actor.Name + " channels " + name + ": " + str(ev, "text")
+		if title := str(ev, "title"); title != "" {
+			line = "[" + title + "] " + line
+		}
+		return []string{line}
+
+	case event.TypeMailSent:
+		// D11a: audience subject — only the recipient's session Sees
+		// this event. The actor's `You mail …` is a session-only
+		// Outcome.Lines from the handler (never rendered here in
+		// delivery); the second branch is defensive for the table
+		// test. The body is never in the event (data {subject}).
+		if second {
+			return []string{"You mail " + ev.Subject.Name + ": " + str(ev, "subject") + "."}
+		}
+		if obs.ID != "" && obs.ID == ev.Subject.ID {
+			return []string{ev.Actor.Name + " sends you mail: " + str(ev, "subject") + "."}
+		}
+		return nil // no room/world view
+
 	case event.TypeEmotePerformed:
 		if second {
 			return []string{str(ev, "text")}
+		}
+		// D1 §3.8: a semipose (`posed: true`) joins name and text
+		// with no space; absent/false keeps the space (§5.6).
+		if flag(ev, "posed") {
+			return []string{ev.Actor.Name + str(ev, "text")}
 		}
 		return []string{ev.Actor.Name + " " + str(ev, "text")}
 
@@ -98,6 +156,37 @@ func Lines(ev event.Event, obs Observer, snap Snapshot) []string {
 			return []string{"You post a notice: " + str(ev, "text")}
 		}
 		return []string{"A new notice is on the looking glass: " + str(ev, "text")}
+
+	case event.TypeItemUsed:
+		if second {
+			return []string{"You use " + ev.Subject.Name + "."}
+		}
+		return []string{ev.Actor.Name + " uses " + ev.Subject.Name + "."}
+
+	case event.TypeDoorChanged:
+		name := str(ev, "door")
+		// state open | locked | closed. NOTE (D7b flag): unlock
+		// emits state "closed" exactly like close, so §5.6's
+		// "You unlock the <door>." line is unreachable from the
+		// pinned data — unlock renders as close until door.changed
+		// gains a discriminator.
+		switch str(ev, "state") {
+		case "open":
+			if second {
+				return []string{"You open the " + name + "."}
+			}
+			return []string{ev.Actor.Name + " opens the " + name + "."}
+		case "locked":
+			if second {
+				return []string{"You lock the " + name + "."}
+			}
+			return []string{ev.Actor.Name + " locks the " + name + "."}
+		default: // closed
+			if second {
+				return []string{"You close the " + name + "."}
+			}
+			return []string{ev.Actor.Name + " closes the " + name + "."}
+		}
 
 	case event.TypeLinkAnnounced:
 		return []string{roomName(snap, ev.Room) + " announces " + direction(ev) + "."}
@@ -191,7 +280,7 @@ func Lines(ev event.Event, obs Observer, snap Snapshot) []string {
 		name := itemName(snap, str(ev, "itemtype"))
 		price := num(ev, "price")
 		if str(ev, "direction") == "buy" {
-			// The slice never emits buy (§1.7); wording provisional.
+			// Q3b §5.6 pins both buy rows (the `buy` verb emits them).
 			if second {
 				return []string{fmt.Sprintf("You buy %s for %d marks.", name, price)}
 			}
@@ -201,6 +290,41 @@ func Lines(ev event.Event, obs Observer, snap Snapshot) []string {
 			return []string{fmt.Sprintf("You sell %s for %d marks.", name, price)}
 		}
 		return []string{fmt.Sprintf("%s sells %s to the broker.", ev.Actor.Name, name)}
+
+	case event.TypeQuestAccepted:
+		// Q3b §5.6: all four quest events are audience actor —
+		// the room never hears them; `<name>` is the content name
+		// baked into data at emit.
+		if !second {
+			return nil // actor only (§5.6)
+		}
+		return []string{"You accept the commission: " + str(ev, "name") + "."}
+
+	case event.TypeQuestStepAdvanced:
+		if !second {
+			return nil // actor only (§5.6)
+		}
+		// N is the new step shown 1-based (data.step + 1).
+		return []string{fmt.Sprintf("You advance %s to step %d.",
+			str(ev, "name"), num(ev, "step")+1)}
+
+	case event.TypeQuestCompleted:
+		if !second {
+			return nil // actor only (§5.6)
+		}
+		// `(+N marks)` renders only when data.marks is present
+		// (reward paid); without a reward the short form stands.
+		if _, ok := ev.Data["marks"]; ok {
+			return []string{fmt.Sprintf("You complete %s. (+%d marks)",
+				str(ev, "name"), num(ev, "marks"))}
+		}
+		return []string{"You complete " + str(ev, "name") + "."}
+
+	case event.TypeQuestAbandoned:
+		if !second {
+			return nil // actor only (§5.6)
+		}
+		return []string{"You abandon the commission: " + str(ev, "name") + "."}
 	}
 	return nil
 }
@@ -230,6 +354,18 @@ func itemName(snap Snapshot, slug string) string {
 	return slug
 }
 
+// channelName resolves a content channel id to its display name
+// (D10b); unknown ids render as themselves.
+func channelName(snap Snapshot, id string) string {
+	if snap == nil || id == "" {
+		return id
+	}
+	if name, ok := snap.ChannelName(id); ok && name != "" {
+		return name
+	}
+	return id
+}
+
 // direction reads the event's direction, expanding the short text
 // forms (§1.3: short forms exist in text only — data carries the full
 // word; expansion is defensive).
@@ -255,6 +391,16 @@ func str(ev event.Event, key string) string {
 	}
 	s, _ := ev.Data[key].(string)
 	return s
+}
+
+// flag reads a boolean field from event data (optional fields:
+// absent = false, §2.4).
+func flag(ev event.Event, key string) bool {
+	if ev.Data == nil {
+		return false
+	}
+	b, _ := ev.Data[key].(bool)
+	return b
 }
 
 // num reads an integer field from event data (in-process events may

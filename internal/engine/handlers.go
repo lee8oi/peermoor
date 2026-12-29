@@ -4,6 +4,8 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -35,10 +37,91 @@ const (
 	// "Spoken merchant name (re-pinned 2026-12-25)".
 	refusalBrokerAbsent = "The broker is not here."
 	// noBuysLine answers `list` where the broker trades but buys
-	// nothing; wording provisional (§5.7 does not pin list output).
+	// nothing; wording pinned by §4.13.
 	noBuysLine = "The broker buys nothing."
+	// refusalNotOffered / refusalNoMarks: the buy side's refusals —
+	// re-pinned word-for-word at Q3b (§5.6); they ride both the
+	// direct buyFromBroker call and the `buy` verb.
+	refusalNotOffered = "The broker doesn't sell that."
+	refusalNoMarks    = "You don't have that many marks."
+	// noSellsLine answers bare `buy` where the broker trades but
+	// offers nothing; wording pinned at Q3b (§5.6, mirrors noBuysLine).
+	noSellsLine = "The broker sells nothing."
 	// quitLine is §5.3's pinned quit line.
 	quitLine = "You step out of the lattice."
+	// D6a §4.15.4 `use` refusals (wording pinned there).
+	refusalNotInPack     = "You don't have that."
+	refusalNotConsumable = "You can't use that."
+	refusalNotHungry     = "You're not hungry."
+	refusalNotThirsty    = "You're not thirsty."
+	refusalFullHealth    = "You're already at full health."
+	// D6b §4.15.5 container refusals (wording pinned there); the
+	// two Fmt forms name the container's display name.
+	refusalNotContainer = "That won't hold anything."
+	refusalDepth        = "You can't put a container in a container."
+	refusalFullFmt      = "The %s is full."
+	refusalNotInContFmt = "You don't see that in the %s."
+	// D7a §4.15.7 door refusals (wording pinned there).
+	refusalAlreadyOpen   = "It's already open."
+	refusalAlreadyClosed = "It's already closed."
+	refusalDoorShutFmt   = "The %s is closed."
+	// D7b §4.15.7 §5 lock refusals (wording pinned there).
+	refusalNoLock        = "That door has no lock."
+	refusalMustBeClosed  = "It must be closed first."
+	refusalAlreadyLocked = "It's already locked."
+	refusalNotLocked     = "It's not locked."
+	refusalDoorLockedFmt = "The %s is locked."
+	refusalCantPick      = "You can't pick locks."
+	// D8 whisper self-target refusal (wording pinned in D8).
+	refusalWhisperSelf = "You can't whisper to yourself."
+	// D9a page refusals (wording pinned in D9a).
+	refusalPageSelf     = "You can't page yourself."
+	refusalNoPageAnyone = "You haven't paged anyone."
+	// D9b sender refusal when the target blocks pages (D9 card).
+	refusalPageBlocked = "They are not taking pages."
+	// D10a §3.2 channel join/leave/list (wording pinned there): the
+	// refusals (unknown, not a member, already a member, usage) and
+	// the fmt lines the handler stamps with the channel's display
+	// name. D10b (§3.2) grows the usage line with recall, title and
+	// the speak form, and adds the recall/title lines. D10c (§3.2)
+	// adds the locked-join refusal.
+	refusalNoChannel      = "No such channel."
+	refusalNotInChannel   = "You aren't in that channel."
+	refusalAlreadyChannel = "You are already in that channel."
+	refusalChannelLocked  = "That channel is locked."
+	refusalChannelUsage   = "Channel usage: channel join <name>, channel leave <name>, channel list, channel recall <name>, channel title <name> <text>, channel <name> <text>."
+	channelJoinFmt        = "You join %s."
+	channelLeaveFmt       = "You leave %s."
+	channelListFmt        = "Channels: %s."
+	noChannelsLine        = "You are in no channels."
+	channelTitleSet       = "Title set."
+	channelTitleClear     = "Title cleared."
+	channelRecallFmt      = "[%s] %s: %s"
+	noChannelHistoryLine  = "No channel history."
+	// D11a §3.2 mail refusals and lines (wording pinned there); the
+	// usage line is §3.2's full subcommand pin (delete + reply
+	// landed with D11b). Unknown-name and ambiguous reuse the §3.3
+	// constants (same words as §3.2 pins); empty text is the §3.6
+	// no-words refusal. D11b adds the unread header, the delete
+	// line and the `Re:` reply path (wording pinned there too).
+	refusalMailSelf  = "You can't mail yourself."
+	refusalMailFull  = "Their mailbox is full."
+	refusalMailUsage = "Mail usage: mail list, mail read <n>, mail delete <n>, mail reply <n> <text>, mail send <name> <subject> = <text>."
+	noMailLine       = "You have no mail."
+	noSuchMailLine   = "No such message."
+	mailUnreadHdrFmt = "Your mail (%d unread):"
+	mailDeletedLine  = "Message deleted."
+	// §4.2 caps (80-byte subject, 480-byte text); wording unpinned —
+	// provisional, mirroring the attr/sdesc "too long" pattern.
+	refusalMailSubjectLong = "That subject is too long."
+	refusalMailTextLong    = "That text is too long."
+	refusalMailTextLine    = "Mail text must be one line."
+	// Q3b §5.6 `abandon` refusals (wording pinned there): no
+	// accepted quests at all, and no prefix match among them (a
+	// completed quest's name lands here — completed is never
+	// targetable, §9.3).
+	refusalNoCommissions = "You have no commissions to abandon."
+	refusalNoCommission  = "You have no commission by that name."
 )
 
 // DefaultHandlers returns the shipped handler for every slice verb
@@ -53,17 +136,41 @@ func DefaultHandlers(e *Engine) map[string]HandlerFunc {
 		"say":       e.handleSay,
 		"emote":     e.handleEmote,
 		"notice":    e.handleNotice,
+		"whisper":   e.handleWhisper,
+		"page":      e.handlePage,
+		"block":     e.handleBlock,
+		"unblock":   e.handleUnblock,
+		"channel":   e.handleChannel,
+		"mail":      e.handleMail,
+		"sdesc":     e.handleSdesc,
 		"inventory": e.handleInventory,
 		"get":       e.handleGet,
 		"drop":      e.handleDrop,
+		"use":       e.handleUse,
+		"put":       e.handlePut,
+		"open":      e.handleOpen,
+		"close":     e.handleClose,
+		"lock":      e.handleLock,
+		"unlock":    e.handleUnlock,
+		"pick":      e.handlePick,
 		"attack":    e.handleAttack,
 		"flee":      e.handleFlee,
 		"status":    e.handleStatus,
 		"help":      e.handleHelp,
 		"sell":      e.handleSell,
 		"list":      e.handleList,
+		"buy":       e.handleBuy,
 		"who":       e.handleWho,
 		"quit":      e.handleQuit,
+		"roll":      e.handleRoll,
+		"away":      e.handleAway,
+		"ignore":    e.handleIgnore,
+		"unignore":  e.handleUnignore,
+		"describe":  e.handleDescribe,
+		"attr":      e.handleAttr,
+		"profile":   e.handleProfile,
+		"time":      e.handleTime,
+		"abandon":   e.handleAbandon,
 	}
 }
 
@@ -90,7 +197,124 @@ func (e *Engine) handleLook(charID string, p verbs.Parsed) Outcome {
 	if c == nil {
 		return out
 	}
+	// D6b §4.15.5: `look in <container>` — the third form; lists
+	// the contents, session-only, no block re-render.
+	if p.Text != "" {
+		return e.lookIn(c, p.Text)
+	}
+	// D4 §3.11: `look <word>` resolves a direction among announced
+	// exits, else a room extra keyword — session-only lines, no
+	// block re-render. Bare `look` (and the empty line, §3.3) is
+	// the unchanged §5.5 block.
+	if p.Word != "" {
+		return e.lookWord(c, p.Word)
+	}
 	return Outcome{Lines: e.roomBlockLines(charID, c.Room, false)}
+}
+
+// lookIn lists a container's contents (D6b §4.15.5): "in <container>"
+// arrives as the parser's pass-through text; the container resolves
+// pack-then-ground, must be a container, and the contents print in
+// item-id order.
+func (e *Engine) lookIn(c *store.Character, text string) Outcome {
+	_, contWord, ok := strings.Cut(text, " ")
+	if !ok || strings.TrimSpace(contWord) == "" {
+		return Outcome{Refusal: refusalNotInPack}
+	}
+	cont, ref := e.resolveReachable(c.ID, c.Room, strings.TrimSpace(contWord))
+	if cont == nil {
+		if ref != "" {
+			return Outcome{Refusal: ref}
+		}
+		return Outcome{Refusal: refusalNotInPack}
+	}
+	itype := e.itemtypeByID(cont.Itemtype)
+	if itype == nil || itype.Behaviour != "container" {
+		return Outcome{Refusal: refusalNotContainer}
+	}
+	name := stripArticle(e.itemName(cont.Itemtype))
+	contents := e.contentsOf(cont.ID)
+	if len(contents) == 0 {
+		return Outcome{Lines: []string{fmt.Sprintf("The %s is empty.", name)}}
+	}
+	names := make([]string, len(contents))
+	for i, it := range contents {
+		names[i] = e.itemName(it.Itemtype)
+	}
+	return Outcome{Lines: []string{fmt.Sprintf("The %s holds: %s.",
+		name, strings.Join(names, ", "))}}
+}
+
+// lookDir canonicalizes a `look` argument as a direction (full or
+// short, case-insensitive, §3.11 step 1).
+func lookDir(word string) (string, bool) {
+	switch strings.ToLower(word) {
+	case "north", "n":
+		return "north", true
+	case "south", "s":
+		return "south", true
+	case "east", "e":
+		return "east", true
+	case "west", "w":
+		return "west", true
+	}
+	return "", false
+}
+
+// lookWord resolves `look <word>` (§3.11): (1) a direction among the
+// room's announced exits — its `text` verbatim, else the derived
+// "The way <dir> leads to <Room name>."; a non-announced direction
+// refuses You can't go that way. (2) a room `extra` keyword,
+// case-insensitive, its text verbatim. (3) else You see no such
+// thing. Session-only Lines: no event, no room block.
+func (e *Engine) lookWord(c *store.Character, word string) Outcome {
+	var rm *content.Room
+	if e.world != nil {
+		for i := range e.world.Rooms {
+			if e.world.Rooms[i].ID == c.Room {
+				rm = &e.world.Rooms[i]
+				break
+			}
+		}
+	}
+	if rm == nil {
+		return Outcome{Refusal: verbs.RefusalNoItem}
+	}
+	if dir, ok := lookDir(word); ok {
+		for _, x := range rm.Exits {
+			if x.State != content.Announced || string(x.Direction) != dir {
+				continue
+			}
+			if x.Text != "" {
+				return Outcome{Lines: []string{x.Text}}
+			}
+			name := x.Target
+			if tr := e.roomByID(x.Target); tr != nil {
+				name = tr.Name
+			}
+			return Outcome{Lines: []string{"The way " + dir + " leads to " + name + "."}}
+		}
+		return Outcome{Refusal: verbs.RefusalNoExit}
+	}
+	for k, v := range rm.Extra {
+		if strings.EqualFold(k, word) {
+			return Outcome{Lines: []string{v}}
+		}
+	}
+	return Outcome{Refusal: verbs.RefusalNoItem}
+}
+
+// roomByID is the content room lookup for the tick goroutine.
+func (e *Engine) roomByID(id string) *content.Room {
+	if e.world == nil {
+		return nil
+	}
+	for i := range e.world.Rooms {
+		if e.world.Rooms[i].ID == id {
+			return &e.world.Rooms[i]
+		}
+	}
+	return nil
 }
 
 // roomBlockLines is the §5.5 delivery package: the render.RoomBlock
@@ -143,13 +367,11 @@ func glassLines(snap *Snapshot) []string {
 	return lines
 }
 
-// handleStatus renders the §5.7 status line from the live character.
-func (e *Engine) handleStatus(charID string, p verbs.Parsed) Outcome {
-	c, out := e.requireActor(charID)
-	if c == nil {
-		return out
-	}
-	return Outcome{Lines: []string{render.StatusLine(render.Status{
+// statusOf builds the §5.7 Status for any character — handleStatus
+// and the D3 §3.10 profile sheet share it (NextXP = the §1.7
+// levelling denominator).
+func statusOf(c *store.Character) render.Status {
+	return render.Status{
 		Name:   c.Name,
 		Level:  c.Level,
 		HP:     c.HP,
@@ -157,7 +379,20 @@ func (e *Engine) handleStatus(charID string, p verbs.Parsed) Outcome {
 		XP:     c.XP,
 		NextXP: c.Level * xpPerLevel,
 		Marks:  c.Marks,
-	})}}
+	}
+}
+
+// handleStatus renders the §5.7 status lines from the live
+// character: the level line, then the D6a hunger/thirst counters.
+func (e *Engine) handleStatus(charID string, p verbs.Parsed) Outcome {
+	c, out := e.requireActor(charID)
+	if c == nil {
+		return out
+	}
+	return Outcome{Lines: []string{
+		render.StatusLine(statusOf(c)),
+		render.HungerLine(c.Hunger, c.Thirst),
+	}}
 }
 
 // handleInventory renders the §5.7 inventory line: the actor's pack
@@ -184,15 +419,22 @@ func (e *Engine) handleInventory(charID string, p verbs.Parsed) Outcome {
 }
 
 // handleWho renders the §5.7 who line: attached characters in
-// connection order.
+// connection order, each with its D2 §3.9 annotations (idle from the
+// session's last input, ≥ 60 s; away from the character record).
 func (e *Engine) handleWho(charID string, p verbs.Parsed) Outcome {
-	names := make([]string, 0, len(e.online))
+	entries := make([]render.WhoEntry, 0, len(e.online))
 	for _, id := range e.online {
-		if c, ok := e.st.Characters[id]; ok {
-			names = append(names, c.Name)
+		c, ok := e.st.Characters[id]
+		if !ok {
+			continue
 		}
+		we := render.WhoEntry{Name: c.Name, Away: c.Away}
+		if t, ok := e.idleSince(id); ok {
+			we.Idle = render.IdleAnnotation(time.Since(t))
+		}
+		entries = append(entries, we)
 	}
-	return Outcome{Lines: []string{render.WhoLine(names)}}
+	return Outcome{Lines: []string{render.WhoLine(entries)}}
 }
 
 // handleHelp lists the registry's verbs grouped by Guild, or one
@@ -213,6 +455,286 @@ func (e *Engine) handleQuit(charID string, p verbs.Parsed) Outcome {
 	return Outcome{Lines: []string{quitLine}, Quit: true}
 }
 
+// handleRoll is D1 §3.8 dice (§3.8): session-only lines, no event, no
+// state. The word is optional — empty Targets makes it so by the §3.6
+// arity rule, so a bare `roll` is 1d6. The shape is NdM with
+// 1 ≤ N ≤ 20 and 2 ≤ M ≤ 100, decimal integers, no modifier; anything
+// else refuses Roll what?, including a topic-shaped word (a refusal,
+// not a help lookup). The total is N uniform 1..M draws from e.rng —
+// the same generator combat uses, deterministic under the seed.
+func (e *Engine) handleRoll(charID string, p verbs.Parsed) Outcome {
+	if c, out := e.requireActor(charID); c == nil {
+		return out
+	}
+	n, m := 1, 6
+	if p.Word != "" {
+		var ok bool
+		n, m, ok = parseDice(p.Word)
+		if !ok {
+			return Outcome{Refusal: verbs.RefusalRollWhat}
+		}
+	}
+	total := 0
+	for i := 0; i < n; i++ {
+		total += e.rng.IntN(m) + 1
+	}
+	return Outcome{Lines: []string{fmt.Sprintf("You roll %dd%d: %d.", n, m, total)}}
+}
+
+// parseDice splits the NdM word (D1 §3.8): exactly one `d`, decimal
+// integers on both sides, 1 ≤ n ≤ 20, 2 ≤ m ≤ 100. Any other shape
+// (missing d, extra separators, unparsable, out of bounds) is not a
+// roll.
+func parseDice(w string) (n, m int, ok bool) {
+	parts := strings.SplitN(w, "d", 2)
+	if len(parts) != 2 {
+		return 0, 0, false
+	}
+	n, err := strconv.Atoi(parts[0])
+	if err != nil {
+		return 0, 0, false
+	}
+	m, err = strconv.Atoi(parts[1])
+	if err != nil {
+		return 0, 0, false
+	}
+	if n < 1 || n > 20 || m < 2 || m > 100 {
+		return 0, 0, false
+	}
+	return n, m, true
+}
+
+// --- D2 presence (§3.9) -----------------------------------------------------
+
+// handleAway sets or clears the character's away message (§3.9):
+// `away <text>` sets — the rest of the line verbatim — `away` alone
+// clears. Both are session-only Lines; the state change marks the
+// tick dirty so the save reaches state.json (§4.2). No event.
+func (e *Engine) handleAway(charID string, p verbs.Parsed) Outcome {
+	c, out := e.requireActor(charID)
+	if c == nil {
+		return out
+	}
+	if p.Text == "" {
+		changed := c.Away != ""
+		c.Away = ""
+		return Outcome{Lines: []string{"You are back."}, Dirty: changed}
+	}
+	changed := c.Away != p.Text
+	c.Away = p.Text
+	return Outcome{Lines: []string{"You are away: " + p.Text + "."}, Dirty: changed}
+}
+
+// handleIgnore runs the D2 §3.9 session-local ignore list. The word
+// is a display name compared case-insensitively against the world's
+// characters — not a room-target resolution, so a character in
+// another room is ignorable. Bare `ignore` lists the list; an
+// already-ignored name is a silent no-op; an unknown name refuses.
+// Adding is silent — §3.9 pins only the list line and the refusals.
+func (e *Engine) handleIgnore(charID string, p verbs.Parsed) Outcome {
+	c, out := e.requireActor(charID)
+	if c == nil {
+		return out
+	}
+	if p.Word == "" {
+		list := e.ignoreList(charID)
+		if len(list) == 0 {
+			return Outcome{Lines: []string{"You are not ignoring anyone."}}
+		}
+		return Outcome{Lines: []string{"You are ignoring: " + strings.Join(list, ", ") + "."}}
+	}
+	name, ok := e.characterName(p.Word)
+	if !ok {
+		return Outcome{Refusal: verbs.RefusalNoOneByName}
+	}
+	e.addIgnore(charID, name) // false = already ignored — silent no-op
+	return Outcome{}
+}
+
+// handleUnignore removes a name from the D2 §3.9 ignore list; a name
+// not on it (including a bare `unignore`, which names nothing)
+// refuses. Removal is silent — §3.9 pins the refusals only.
+func (e *Engine) handleUnignore(charID string, p verbs.Parsed) Outcome {
+	c, out := e.requireActor(charID)
+	if c == nil {
+		return out
+	}
+	if !e.removeIgnore(charID, p.Word) {
+		return Outcome{Refusal: verbs.RefusalNotIgnoringAnyone}
+	}
+	return Outcome{}
+}
+
+// characterName resolves word to a character's display name by
+// case-insensitive exact match across the world's characters (D2
+// §3.9: not room-scoped).
+func (e *Engine) characterName(word string) (string, bool) {
+	if c, ok := e.characterByName(word); ok {
+		return c.Name, true
+	}
+	return "", false
+}
+
+// characterByName resolves word to a character record by the same
+// world-wide case-insensitive display-name match (D2 §3.9, reused by
+// D3 §3.10 profile). Names are unique (§1.3), so any match is the
+// match.
+func (e *Engine) characterByName(word string) (*store.Character, bool) {
+	for _, c := range e.st.Characters {
+		if strings.EqualFold(c.Name, word) {
+			return c, true
+		}
+	}
+	return nil, false
+}
+
+// --- D3 character presentation (§3.10) -------------------------------------
+
+// handleDescribe sets or shows the character's one-line description
+// (§3.10): `describe <text>` stores verbatim, `describe` echoes it
+// (or says there is none). Session-only Lines; a change marks the
+// tick dirty so the save reaches state.json. No event.
+func (e *Engine) handleDescribe(charID string, p verbs.Parsed) Outcome {
+	c, out := e.requireActor(charID)
+	if c == nil {
+		return out
+	}
+	if p.Text == "" {
+		if c.Description == "" {
+			return Outcome{Lines: []string{"You have no description."}}
+		}
+		return Outcome{Lines: []string{c.Description}}
+	}
+	changed := c.Description != p.Text
+	c.Description = p.Text
+	return Outcome{Lines: []string{"You set your description."}, Dirty: changed}
+}
+
+// handleAttr runs the D3 §3.10 attribute bag: the remainder reads as
+// first word = key, rest = value — set (`You set <key>.`), clear on
+// a value of exactly `-` (`You clear <key>.`, silent when the key is
+// absent), show (`key: value`), or — bare `attr` — list in key
+// order. Keys are §1.3 slugs stored lower-case; caps: 32 keys, 200
+// byte values. Session-only Lines; a change marks the tick dirty.
+// No event.
+func (e *Engine) handleAttr(charID string, p verbs.Parsed) Outcome {
+	c, out := e.requireActor(charID)
+	if c == nil {
+		return out
+	}
+	if p.Text == "" {
+		if len(c.Attributes) == 0 {
+			return Outcome{Lines: []string{"You have no attributes."}}
+		}
+		keys := make([]string, 0, len(c.Attributes))
+		for k := range c.Attributes {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		lines := make([]string, len(keys))
+		for i, k := range keys {
+			lines[i] = k + ": " + c.Attributes[k]
+		}
+		return Outcome{Lines: lines}
+	}
+
+	key, value, _ := strings.Cut(p.Text, " ")
+	key = strings.ToLower(key)
+	if !validAttrKey(key) {
+		return Outcome{Refusal: verbs.RefusalAttrName}
+	}
+	switch {
+	case value == "":
+		v, ok := c.Attributes[key]
+		if !ok {
+			return Outcome{Refusal: verbs.RefusalAttrMissing}
+		}
+		return Outcome{Lines: []string{key + ": " + v}}
+	case value == "-":
+		if _, ok := c.Attributes[key]; !ok {
+			return Outcome{} // absent key — silent no-op
+		}
+		delete(c.Attributes, key)
+		return Outcome{Lines: []string{"You clear " + key + "."}, Dirty: true}
+	}
+	if len(value) > attrValueMax {
+		return Outcome{Refusal: verbs.RefusalAttrLong}
+	}
+	_, exists := c.Attributes[key]
+	if !exists && len(c.Attributes) >= attrKeyMax {
+		return Outcome{Refusal: verbs.RefusalAttrMany}
+	}
+	changed := !exists || c.Attributes[key] != value
+	if c.Attributes == nil {
+		c.Attributes = map[string]string{}
+	}
+	c.Attributes[key] = value
+	return Outcome{Lines: []string{"You set " + key + "."}, Dirty: changed}
+}
+
+// handleProfile prints the D3 §3.10 sheet: the actor's own, or the
+// world-wide name match's (not a room target). A pure read — Lines
+// only, no event, no dirty.
+func (e *Engine) handleProfile(charID string, p verbs.Parsed) Outcome {
+	c, out := e.requireActor(charID)
+	if c == nil {
+		return out
+	}
+	target := c
+	if p.Word != "" {
+		found, ok := e.characterByName(p.Word)
+		if !ok {
+			return Outcome{Refusal: verbs.RefusalNoOneByName}
+		}
+		target = found
+	}
+	return Outcome{Lines: render.ProfileLines(statusOf(target), target.Description, target.Attributes)}
+}
+
+// Attribute caps (D3 §3.10): the §1.3 slug grammar, the 32-key bag,
+// the 200-byte value.
+const (
+	attrKeyMax   = 32
+	attrValueMax = 200
+)
+
+// validAttrKey reports whether k matches the §1.3 slug grammar
+// [a-z][a-z0-9-]{0,31} — k must already be lower-case; byte-wise,
+// so any non-ASCII byte fails.
+func validAttrKey(k string) bool {
+	if len(k) < 1 || len(k) > 32 {
+		return false
+	}
+	if k[0] < 'a' || k[0] > 'z' {
+		return false
+	}
+	for i := 1; i < len(k); i++ {
+		ch := k[i]
+		if (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '-' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+// --- D4 room & exit texture + clock (§3.11) ---------------------------------
+
+// handleTime prints the D4 §3.11 world clock — a pure read of the
+// persisted tick (§4.2): tick 0 is day 1 00:00; 600 ticks one game
+// hour, 14 400 one day. Session-only Lines, no event, no seq.
+func (e *Engine) handleTime(charID string, p verbs.Parsed) Outcome {
+	if c, out := e.requireActor(charID); c == nil {
+		return out
+	}
+	tick := e.st.Tick
+	day := tick/14400 + 1
+	hour := (tick % 14400) / 600
+	minute := ((tick % 14400) % 600) / 10
+	return Outcome{Lines: []string{fmt.Sprintf(
+		"The lattice clock reads day %d, %02d:%02d.", day, hour, minute)}}
+}
+
 // --- talk verbs -------------------------------------------------------------
 
 // handleSay emits chat.spoken with the rest of the line verbatim
@@ -230,18 +752,711 @@ func (e *Engine) handleSay(charID string, p verbs.Parsed) Outcome {
 	}}}
 }
 
+// handleWhisper (D8): ArgShape text — first word is a room-character
+// name prefix (including a match on the actor's own display name for
+// the self refusal); the remainder after one separating space is the
+// text verbatim. Emits chat.whispered with subject = target,
+// audience room.
+func (e *Engine) handleWhisper(charID string, p verbs.Parsed) Outcome {
+	c, out := e.requireActor(charID)
+	if c == nil {
+		return out
+	}
+	word, text, ok := strings.Cut(p.Text, " ")
+	if !ok || text == "" {
+		return Outcome{Refusal: verbs.RefusalNoText}
+	}
+	low := strings.ToLower(word)
+
+	// Match pool: the actor (for the self refusal) plus living room
+	// characters other than the actor — same prefix rule as ArgTarget.
+	type cand struct {
+		id, name string
+		self     bool
+	}
+	var matches []cand
+	if strings.HasPrefix(strings.ToLower(c.Name), low) {
+		matches = append(matches, cand{id: c.ID, name: c.Name, self: true})
+	}
+	res := &worldResolver{e: e, charID: c.ID, room: c.Room}
+	for _, ch := range res.Characters() {
+		if strings.HasPrefix(strings.ToLower(ch.Name), low) {
+			matches = append(matches, cand{id: ch.ID, name: ch.Name})
+		}
+	}
+	switch len(matches) {
+	case 0:
+		return Outcome{Refusal: verbs.RefusalNoTarget}
+	case 1:
+		if matches[0].self {
+			return Outcome{Refusal: refusalWhisperSelf}
+		}
+	default:
+		names := make([]string, len(matches))
+		for i, m := range matches {
+			names[i] = m.name
+		}
+		return Outcome{Refusal: fmt.Sprintf(verbs.RefusalAmbiguousFmt, strings.Join(names, ", "))}
+	}
+	target := matches[0]
+	return Outcome{Events: []event.Event{{
+		Type:    event.TypeChatWhispered,
+		Actor:   refOf(c),
+		Subject: event.Ref{Kind: event.KindCharacter, ID: target.id, Name: target.name},
+		Room:    c.Room,
+		Data:    map[string]any{"text": text},
+	}}}
+}
+
+// handlePage (D9a): ArgShape text, world-wide. First word is a
+// case-insensitive prefix over every character display name (including
+// the actor, for the self refusal): unique → directed form with the
+// remainder after one space as text; zero matches → reply form, the
+// whole line is text to last_paged; multi → ambiguous (no reply
+// fall-through). Success sets last_paged (Dirty), emits page.sent
+// (audience subject), and returns the session-only actor line.
+func (e *Engine) handlePage(charID string, p verbs.Parsed) Outcome {
+	c, out := e.requireActor(charID)
+	if c == nil {
+		return out
+	}
+	if p.Text == "" {
+		return Outcome{Refusal: verbs.RefusalNoText}
+	}
+	word, rest, hasSpace := strings.Cut(p.Text, " ")
+	low := strings.ToLower(word)
+
+	type cand struct {
+		id, name string
+		self     bool
+	}
+	var matches []cand
+	for id, ch := range e.st.Characters {
+		if strings.HasPrefix(strings.ToLower(ch.Name), low) {
+			matches = append(matches, cand{id: id, name: ch.Name, self: id == c.ID})
+		}
+	}
+
+	var target cand
+	var text string
+	switch len(matches) {
+	case 0:
+		// Reply form: whole line is the text to last_paged.
+		if c.LastPaged == "" {
+			return Outcome{Refusal: refusalNoPageAnyone}
+		}
+		t, ok := e.st.Characters[c.LastPaged]
+		if !ok {
+			return Outcome{Refusal: refusalNoPageAnyone}
+		}
+		target = cand{id: t.ID, name: t.Name}
+		text = p.Text
+	case 1:
+		if matches[0].self {
+			return Outcome{Refusal: refusalPageSelf}
+		}
+		if !hasSpace || rest == "" {
+			return Outcome{Refusal: verbs.RefusalNoText}
+		}
+		target = matches[0]
+		text = rest
+	default:
+		names := make([]string, len(matches))
+		for i, m := range matches {
+			names[i] = m.name
+		}
+		sort.Strings(names)
+		return Outcome{Refusal: fmt.Sprintf(verbs.RefusalAmbiguousFmt, strings.Join(names, ", "))}
+	}
+
+	// D9b: a blocked target refuses before any emit or last_paged write.
+	if tc, ok := e.st.Characters[target.id]; ok && tc.PageBlocked {
+		return Outcome{Refusal: refusalPageBlocked}
+	}
+
+	c.LastPaged = target.id
+	return Outcome{
+		Lines: []string{fmt.Sprintf("You page %s: %s", target.name, text)},
+		Events: []event.Event{{
+			Type:    event.TypePageSent,
+			Actor:   refOf(c),
+			Subject: event.Ref{Kind: event.KindCharacter, ID: target.id, Name: target.name},
+			Room:    c.Room,
+			Data:    map[string]any{"text": text},
+		}},
+		Dirty: true,
+	}
+}
+
+// handleBlock / handleUnblock (D9b): toggle the actor's own
+// page_blocked flag. Session-only Lines, no event; Dirty on change.
+func (e *Engine) handleBlock(charID string, p verbs.Parsed) Outcome {
+	c, out := e.requireActor(charID)
+	if c == nil {
+		return out
+	}
+	if c.PageBlocked {
+		return Outcome{Lines: []string{"You are already not taking pages."}}
+	}
+	c.PageBlocked = true
+	return Outcome{Lines: []string{"You are not taking pages."}, Dirty: true}
+}
+
+func (e *Engine) handleUnblock(charID string, p verbs.Parsed) Outcome {
+	c, out := e.requireActor(charID)
+	if c == nil {
+		return out
+	}
+	if !c.PageBlocked {
+		return Outcome{Lines: []string{"You aren't blocking pages."}}
+	}
+	c.PageBlocked = false
+	return Outcome{Lines: []string{"You are taking pages again."}, Dirty: true}
+}
+
+// --- D10a channels (§3.2) ----------------------------------------------------
+
+// handleChannel runs the D10a/D10b/D10c `channel` verb: one verb, the
+// subcommands join / leave / list / recall / title, bare = list, and
+// the speak form `channel <name> <text>`. The first word picks the
+// subcommand (case-insensitive); join and leave resolve their
+// argument as a case-insensitive unique prefix over the content
+// channel id or name. Join refuses on a D10c content-locked channel
+// after the already-member check (member check first — an existing
+// member gets the already refusal, not the lock). Any other first
+// word resolves as that same channel reference with the remainder as
+// speak text (D10b) — no channel match is the usage refusal (no
+// garbage fall-through). Join/leave/list are session-only Lines;
+// speak emits channel.spoken (audience channel, §2.4), recall prints
+// the last 10 from the event log, title sets or clears the membership
+// title (Dirty).
+func (e *Engine) handleChannel(charID string, p verbs.Parsed) Outcome {
+	c, out := e.requireActor(charID)
+	if c == nil {
+		return out
+	}
+	if p.Text == "" {
+		return e.channelList(c) // bare `channel` = `channel list`
+	}
+	word, rest, _ := strings.Cut(p.Text, " ")
+	rest = strings.TrimSpace(rest)
+	switch strings.ToLower(word) {
+	case "list":
+		return e.channelList(c)
+	case "join", "leave":
+		// §3.2 pins no line for a missing name; the usage line
+		// carries the required `<name>` form (an empty prefix would
+		// otherwise resolve whatever single channel exists).
+		if rest == "" {
+			return Outcome{Refusal: refusalChannelUsage}
+		}
+		ch, ref := e.resolveChannel(rest)
+		if ch == nil {
+			return Outcome{Refusal: ref}
+		}
+		_, member := c.Channels[ch.ID]
+		if strings.ToLower(word) == "join" {
+			if member {
+				return Outcome{Refusal: refusalAlreadyChannel}
+			}
+			if ch.Locked {
+				// D10c §3.2: content lock gates join only — no Dirty,
+				// no membership write; existing members keep every
+				// other subcommand (speak/leave/list/recall/title).
+				return Outcome{Refusal: refusalChannelLocked}
+			}
+			if c.Channels == nil {
+				c.Channels = map[string]string{}
+			}
+			// The title value stays "" — the D10b setter owns it.
+			c.Channels[ch.ID] = ""
+			return Outcome{Lines: []string{fmt.Sprintf(channelJoinFmt, ch.Name)}, Dirty: true}
+		}
+		if !member {
+			return Outcome{Refusal: refusalNotInChannel}
+		}
+		delete(c.Channels, ch.ID)
+		return Outcome{Lines: []string{fmt.Sprintf(channelLeaveFmt, ch.Name)}, Dirty: true}
+	case "recall":
+		// §3.2: member-only; the log is the ring (§4.14.5) — no
+		// separate history state field. A missing name carries the
+		// required `<name>` form on the usage line, like join/leave.
+		if rest == "" {
+			return Outcome{Refusal: refusalChannelUsage}
+		}
+		ch, ref := e.resolveChannel(rest)
+		if ch == nil {
+			return Outcome{Refusal: ref}
+		}
+		if _, member := c.Channels[ch.ID]; !member {
+			return Outcome{Refusal: refusalNotInChannel}
+		}
+		return e.channelRecall(ch)
+	case "title":
+		// §3.2: `channel title <name> <text>` — the name is the
+		// first word, the title is the remainder (empty clears).
+		if rest == "" {
+			return Outcome{Refusal: refusalChannelUsage}
+		}
+		name, text, _ := strings.Cut(rest, " ")
+		text = strings.TrimSpace(text)
+		ch, ref := e.resolveChannel(name)
+		if ch == nil {
+			return Outcome{Refusal: ref}
+		}
+		if _, member := c.Channels[ch.ID]; !member {
+			return Outcome{Refusal: refusalNotInChannel}
+		}
+		if text == "" {
+			// Clearing the title keeps the membership: the key
+			// stays with an empty value (§4.2).
+			c.Channels[ch.ID] = ""
+			return Outcome{Lines: []string{channelTitleClear}, Dirty: true}
+		}
+		c.Channels[ch.ID] = text
+		return Outcome{Lines: []string{channelTitleSet}, Dirty: true}
+	default:
+		// D10b speak: the first word is a channel reference, the
+		// remainder is the text.
+		return e.channelSpeak(c, word, rest)
+	}
+}
+
+// channelSpeak (D10b §3.2) is the `channel <name> <text>` form: word
+// resolves as a channel (unique CI prefix on id or name), membership
+// is the only speak permission (D10c locks gate join only — speak
+// stays membership-only), and a non-empty remainder emits
+// channel.spoken with data {channel, text} plus the speaker's live
+// membership title when non-empty — the title bakes into the others
+// line at emit (§2.4 `title` optional).
+// An unknown first word is the usage refusal (no speak fall-through
+// on garbage — unlike join/leave's `No such channel.`), ambiguous →
+// the §3.3 line, empty remainder → the no-words refusal, non-member
+// → the not-in-channel refusal.
+func (e *Engine) channelSpeak(c *store.Character, word, text string) Outcome {
+	ch, ref := e.resolveChannel(word)
+	if ch == nil {
+		if ref == refusalNoChannel {
+			// No channel match: a garbage first word gets the usage
+			// line, not the speak-shaped unknown-channel refusal.
+			return Outcome{Refusal: refusalChannelUsage}
+		}
+		return Outcome{Refusal: ref} // ambiguous
+	}
+	if _, member := c.Channels[ch.ID]; !member {
+		return Outcome{Refusal: refusalNotInChannel}
+	}
+	if text == "" {
+		return Outcome{Refusal: verbs.RefusalNoText}
+	}
+	data := map[string]any{"channel": ch.ID, "text": text}
+	if title := c.Channels[ch.ID]; title != "" {
+		data["title"] = title
+	}
+	return Outcome{Events: []event.Event{{
+		Type:  event.TypeChannelSpoken,
+		Actor: refOf(c),
+		Room:  c.Room,
+		Data:  data,
+	}}}
+}
+
+// channelRecall (D10b §3.2) prints the last 10 channel.spoken events
+// for ch, read from the live event log (the journal ring, §4.14.5 —
+// never state.json), oldest first among the ten, each as
+// `[<Channel name>] <name>: text` (history lines omit titles). No
+// history → the pinned empty line.
+func (e *Engine) channelRecall(ch *content.Channel) Outcome {
+	hits := make([]event.Event, 0, 10)
+	for _, ev := range e.log.Events() {
+		if ev.Type != event.TypeChannelSpoken {
+			continue
+		}
+		if id, _ := ev.Data["channel"].(string); id == ch.ID {
+			hits = append(hits, ev)
+		}
+	}
+	if len(hits) == 0 {
+		return Outcome{Lines: []string{noChannelHistoryLine}}
+	}
+	if len(hits) > 10 {
+		hits = hits[len(hits)-10:]
+	}
+	lines := make([]string, 0, len(hits))
+	for _, ev := range hits {
+		text, _ := ev.Data["text"].(string)
+		lines = append(lines, fmt.Sprintf(channelRecallFmt, ch.Name, ev.Actor.Name, text))
+	}
+	return Outcome{Lines: lines}
+}
+
+// resolveChannel matches word (case-insensitive) as a unique prefix
+// against the content channels' id or name, in content order (D10a
+// §3.2). A nil channel returns the refusal text: unknown for no
+// match, the §3.3 ambiguity line naming the display names for
+// several. A nil world has no channels to match.
+func (e *Engine) resolveChannel(word string) (*content.Channel, string) {
+	if e.world == nil {
+		return nil, refusalNoChannel
+	}
+	low := strings.ToLower(word)
+	var matches []int
+	for i := range e.world.Channels {
+		ch := &e.world.Channels[i]
+		if strings.HasPrefix(strings.ToLower(ch.ID), low) ||
+			strings.HasPrefix(strings.ToLower(ch.Name), low) {
+			matches = append(matches, i)
+		}
+	}
+	switch len(matches) {
+	case 0:
+		return nil, refusalNoChannel
+	case 1:
+		return &e.world.Channels[matches[0]], ""
+	default:
+		names := make([]string, len(matches))
+		for i, idx := range matches {
+			names[i] = e.world.Channels[idx].Name
+		}
+		return nil, fmt.Sprintf(verbs.RefusalAmbiguousFmt, strings.Join(names, ", "))
+	}
+}
+
+// channelList prints the content channels the actor belongs to, in
+// content order (D10a §3.2); a membership key with no content channel
+// is stale (§4.2) and never lists. No membership → the empty line.
+func (e *Engine) channelList(c *store.Character) Outcome {
+	if e.world != nil {
+		var joined []string
+		for _, ch := range e.world.Channels {
+			if _, ok := c.Channels[ch.ID]; ok {
+				joined = append(joined, ch.Name)
+			}
+		}
+		if len(joined) > 0 {
+			return Outcome{Lines: []string{fmt.Sprintf(channelListFmt, strings.Join(joined, ", "))}}
+		}
+	}
+	return Outcome{Lines: []string{noChannelsLine}}
+}
+
+// --- D11a mail (§3.2) -------------------------------------------------------
+
+// §4.2 caps, in bytes (enforced here, like attrKeyMax/attrValueMax).
+const (
+	mailSubjectMax = 80
+	mailTextMax    = 480
+)
+
+// handleMail (D11a, D11b): ArgShape text, one verb, subcommands
+// list / read / delete / reply / send — bare `mail` = list (§3.2).
+// The first word picks the subcommand (case-insensitive); a
+// missing-argument form or an unknown first word carries the pinned
+// usage line. list, read, delete and reply act on the actor's own
+// inbox only (oldest-first §4.2 append order, `*` unread marker,
+// list gains the D11b unread header); send parses the first ` = `
+// split and emits mail.sent (audience subject, data {subject} only).
+func (e *Engine) handleMail(charID string, p verbs.Parsed) Outcome {
+	c, out := e.requireActor(charID)
+	if c == nil {
+		return out
+	}
+	if p.Text == "" {
+		return e.mailList(c) // bare `mail` = `mail list`
+	}
+	word, rest, _ := strings.Cut(p.Text, " ")
+	// TrimLeft only: the line path already strips trailing space
+	// (Parse's TrimSpace), but a direct call's trailing ` = ` is the
+	// empty-text form — mailSend must still see it.
+	rest = strings.TrimLeft(rest, " \t")
+	switch strings.ToLower(word) {
+	case "list":
+		return e.mailList(c)
+	case "read":
+		return e.mailRead(c, rest)
+	case "delete":
+		return e.mailDelete(c, rest)
+	case "reply":
+		return e.mailReply(c, rest)
+	case "send":
+		return e.mailSend(c, rest)
+	default:
+		return Outcome{Refusal: refusalMailUsage}
+	}
+}
+
+// mailInbox returns the indices into st.Mail of the messages
+// addressed to charID, in array order — the §4.2 append order that
+// is oldest-first, the numbering base for list, read, delete and
+// reply.
+func (e *Engine) mailInbox(charID string) []int {
+	var idx []int
+	for i, m := range e.st.Mail {
+		if m.To == charID {
+			idx = append(idx, i)
+		}
+	}
+	return idx
+}
+
+// mailFromName resolves a record's `from` char id to its display
+// name; a missing record lists as "unknown" (§3.2).
+func (e *Engine) mailFromName(id string) string {
+	if c, ok := e.st.Characters[id]; ok && c != nil {
+		return c.Name
+	}
+	return "unknown"
+}
+
+// mailList prints the actor's inbox oldest-first, numbered from 1:
+// `N. * From <name>: <subject>` for unread (`*`), without the star
+// once read. A non-empty inbox is preceded by the D11b header
+// `Your mail (N unread):` (N = unread count). Empty → the pinned
+// line. Session-only, no event.
+func (e *Engine) mailList(c *store.Character) Outcome {
+	idx := e.mailInbox(c.ID)
+	if len(idx) == 0 {
+		return Outcome{Lines: []string{noMailLine}}
+	}
+	unread := 0
+	for _, ix := range idx {
+		if !e.st.Mail[ix].Read {
+			unread++
+		}
+	}
+	lines := make([]string, 0, len(idx)+1)
+	lines = append(lines, fmt.Sprintf(mailUnreadHdrFmt, unread))
+	for i, ix := range idx {
+		m := e.st.Mail[ix]
+		mark := " "
+		if !m.Read {
+			mark = " * "
+		}
+		lines = append(lines, fmt.Sprintf("%d.%sFrom %s: %s",
+			i+1, mark, e.mailFromName(m.From), m.Subject))
+	}
+	return Outcome{Lines: lines}
+}
+
+// mailRead prints the nth message of the actor's inbox (same
+// numbering as list): `From <name>, subject: <subject>` then the
+// body line; the first read marks the record (Dirty). A malformed
+// <n> carries the usage line; out of range is the pinned refusal.
+func (e *Engine) mailRead(c *store.Character, rest string) Outcome {
+	n, err := strconv.Atoi(rest)
+	if err != nil {
+		return Outcome{Refusal: refusalMailUsage}
+	}
+	idx := e.mailInbox(c.ID)
+	if n < 1 || n > len(idx) {
+		return Outcome{Refusal: noSuchMailLine}
+	}
+	m := &e.st.Mail[idx[n-1]]
+	lines := []string{
+		fmt.Sprintf("From %s, subject: %s", e.mailFromName(m.From), m.Subject),
+		m.Text,
+	}
+	if m.Read {
+		return Outcome{Lines: lines}
+	}
+	m.Read = true
+	return Outcome{Lines: lines, Dirty: true}
+}
+
+// mailDelete (D11b §3.2) removes the nth message of the actor's own
+// inbox (list numbering; the splice renumbers the survivors). A
+// malformed <n> carries the usage line (as read); out of range is
+// the pinned refusal. Success returns the pinned line (Dirty, no
+// event).
+func (e *Engine) mailDelete(c *store.Character, rest string) Outcome {
+	n, err := strconv.Atoi(rest)
+	if err != nil {
+		return Outcome{Refusal: refusalMailUsage}
+	}
+	idx := e.mailInbox(c.ID)
+	if n < 1 || n > len(idx) {
+		return Outcome{Refusal: noSuchMailLine}
+	}
+	e.st.Mail = slices.Delete(e.st.Mail, idx[n-1], idx[n-1]+1)
+	return Outcome{Lines: []string{mailDeletedLine}, Dirty: true}
+}
+
+// mailReply (D11b §3.2) sends `mail reply <n> <text>`: the target is
+// the `from` of the nth inbox message and must resolve to a live
+// character (else the pinned refusal); the subject is
+// `Re: <original>`, kept unchanged when the original already begins
+// with `Re: ` case-insensitively; the text is the remainder after
+// <n> (non-empty, ≤ 480 bytes, one line — the §3.6 no-words refusal
+// when empty). Cap / self / unknown refusals mirror mailSend, in the
+// same order. Success runs the full send path: append the record
+// (Dirty), emit mail.sent (audience subject, data {subject} only),
+// session-only line `You mail <name>: <Re subject>.` No ` = ` split
+// — the remainder is the body verbatim.
+func (e *Engine) mailReply(c *store.Character, rest string) Outcome {
+	nStr, text, _ := strings.Cut(rest, " ")
+	n, err := strconv.Atoi(nStr)
+	if err != nil {
+		return Outcome{Refusal: refusalMailUsage}
+	}
+	idx := e.mailInbox(c.ID)
+	if n < 1 || n > len(idx) {
+		return Outcome{Refusal: noSuchMailLine}
+	}
+	orig := e.st.Mail[idx[n-1]]
+	target, ok := e.st.Characters[orig.From]
+	if !ok || target == nil {
+		return Outcome{Refusal: noSuchMailLine}
+	}
+	subject := orig.Subject
+	if !strings.HasPrefix(strings.ToLower(subject), "re: ") {
+		subject = "Re: " + subject
+	}
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return Outcome{Refusal: verbs.RefusalNoText}
+	}
+	if len(text) > mailTextMax {
+		return Outcome{Refusal: refusalMailTextLong}
+	}
+	if strings.ContainsAny(text, "\r\n") {
+		return Outcome{Refusal: refusalMailTextLine}
+	}
+	if target.ID == c.ID {
+		return Outcome{Refusal: refusalMailSelf}
+	}
+	if e.st.MailAtCap(target.ID) {
+		return Outcome{Refusal: refusalMailFull}
+	}
+
+	e.st.Mail = append(e.st.Mail, store.MailMessage{
+		ID:      newMailID(),
+		From:    c.ID,
+		To:      target.ID,
+		Subject: subject,
+		Text:    text,
+		At:      time.Now().UTC(),
+	})
+	return Outcome{
+		Lines: []string{fmt.Sprintf("You mail %s: %s.", target.Name, subject)},
+		Events: []event.Event{{
+			Type:    event.TypeMailSent,
+			Actor:   refOf(c),
+			Subject: event.Ref{Kind: event.KindCharacter, ID: target.ID, Name: target.Name},
+			Room:    c.Room,
+			Data:    map[string]any{"subject": subject},
+		}},
+		Dirty: true,
+	}
+}
+
+// mailSend (D11a §3.2) runs `mail send <name> <subject> = <text>`:
+// split on the FIRST ` = `; the left's first word is a world-wide
+// unique case-insensitive name prefix (the actor included, so self
+// resolves to the self refusal), the rest of the left is the subject
+// (non-empty, ≤ 80 bytes), the right the text (non-empty, ≤ 480
+// bytes, one line). Missing ` = ` or an empty side carries the usage
+// line. Refusals follow §3.2: unknown, ambiguous, self, recipient at
+// cap. Success appends the m_<16hex> record (Dirty), returns the
+// session-only actor line, and emits mail.sent (audience subject,
+// data {subject} ONLY — the body never leaves state). The
+// recipient's online status is irrelevant: an offline recipient
+// stores the record and the event is log-only until a session
+// attaches. Ignore (§3.9) does not filter mail.sent (private, like
+// page — the delivery filter's type switch never lists it).
+func (e *Engine) mailSend(c *store.Character, rest string) Outcome {
+	left, right, ok := strings.Cut(rest, " = ")
+	if !ok {
+		return Outcome{Refusal: refusalMailUsage}
+	}
+	name, subject, _ := strings.Cut(left, " ")
+	name = strings.TrimSpace(name)
+	subject = strings.TrimSpace(subject)
+	if name == "" || subject == "" {
+		return Outcome{Refusal: refusalMailUsage}
+	}
+
+	low := strings.ToLower(name)
+	type cand struct{ id, name string }
+	var matches []cand
+	for id, ch := range e.st.Characters {
+		if strings.HasPrefix(strings.ToLower(ch.Name), low) {
+			matches = append(matches, cand{id: id, name: ch.Name})
+		}
+	}
+	var target cand
+	switch len(matches) {
+	case 0:
+		return Outcome{Refusal: verbs.RefusalNoOneByName}
+	case 1:
+		target = matches[0]
+	default:
+		names := make([]string, len(matches))
+		for i, m := range matches {
+			names[i] = m.name
+		}
+		sort.Strings(names)
+		return Outcome{Refusal: fmt.Sprintf(verbs.RefusalAmbiguousFmt, strings.Join(names, ", "))}
+	}
+
+	if len(subject) > mailSubjectMax {
+		return Outcome{Refusal: refusalMailSubjectLong}
+	}
+	text := strings.TrimSpace(right)
+	if text == "" {
+		return Outcome{Refusal: verbs.RefusalNoText}
+	}
+	if len(text) > mailTextMax {
+		return Outcome{Refusal: refusalMailTextLong}
+	}
+	if strings.ContainsAny(text, "\r\n") {
+		return Outcome{Refusal: refusalMailTextLine}
+	}
+	if target.id == c.ID {
+		return Outcome{Refusal: refusalMailSelf}
+	}
+	if e.st.MailAtCap(target.id) {
+		return Outcome{Refusal: refusalMailFull}
+	}
+
+	e.st.Mail = append(e.st.Mail, store.MailMessage{
+		ID:      newMailID(),
+		From:    c.ID,
+		To:      target.id,
+		Subject: subject,
+		Text:    text,
+		At:      time.Now().UTC(),
+	})
+	return Outcome{
+		Lines: []string{fmt.Sprintf("You mail %s: %s.", target.name, subject)},
+		Events: []event.Event{{
+			Type:    event.TypeMailSent,
+			Actor:   refOf(c),
+			Subject: event.Ref{Kind: event.KindCharacter, ID: target.id, Name: target.name},
+			Room:    c.Room,
+			Data:    map[string]any{"subject": subject},
+		}},
+		Dirty: true,
+	}
+}
+
 // handleEmote emits emote.performed with the rest of the line
-// verbatim.
+// verbatim. The `;` shorthand parse carries Posed (D1 §3.8): the
+// event then carries `posed: true` for the renderer's no-space join;
+// a plain emote omits the field (absent = false, §2.4).
 func (e *Engine) handleEmote(charID string, p verbs.Parsed) Outcome {
 	c, out := e.requireActor(charID)
 	if c == nil {
 		return out
 	}
+	data := map[string]any{"text": p.Text}
+	if p.Posed {
+		data["posed"] = true
+	}
 	return Outcome{Events: []event.Event{{
 		Type:  event.TypeEmotePerformed,
 		Actor: refOf(c),
 		Room:  c.Room,
-		Data:  map[string]any{"text": p.Text},
+		Data:  data,
 	}}}
 }
 
@@ -268,6 +1483,38 @@ func (e *Engine) handleNotice(charID string, p verbs.Parsed) Outcome {
 	}}}
 }
 
+// --- D12 sdesc (§3.12) -------------------------------------------------------
+
+// handleSdesc sets, shows or clears the character's short description
+// (§3.12): `sdesc <text>` stores verbatim (≤ 80 bytes, cap-checked),
+// `sdesc` alone echoes it (or says there is none), `sdesc -` (value
+// exactly one hyphen) clears — the attr clear convention. Session-only
+// Lines; a change marks the tick dirty so the save reaches state.json
+// (§4.2). No event (adds no §2.4 type).
+func (e *Engine) handleSdesc(charID string, p verbs.Parsed) Outcome {
+	c, out := e.requireActor(charID)
+	if c == nil {
+		return out
+	}
+	if p.Text == "" {
+		if c.Sdesc == "" {
+			return Outcome{Lines: []string{"You have no sdesc."}}
+		}
+		return Outcome{Lines: []string{c.Sdesc}}
+	}
+	if p.Text == "-" {
+		changed := c.Sdesc != ""
+		c.Sdesc = ""
+		return Outcome{Lines: []string{"You clear your sdesc."}, Dirty: changed}
+	}
+	if len(p.Text) > 80 {
+		return Outcome{Refusal: verbs.RefusalSdescLong}
+	}
+	changed := c.Sdesc != p.Text
+	c.Sdesc = p.Text
+	return Outcome{Lines: []string{"You set your sdesc."}, Dirty: changed}
+}
+
 // --- movement ---------------------------------------------------------------
 
 // handleGo walks through the exit the parser already resolved against
@@ -285,9 +1532,15 @@ func (e *Engine) handleGo(charID string, p verbs.Parsed) Outcome {
 	if !ok {
 		return Outcome{Refusal: verbs.RefusalNoExit}
 	}
+	// D7a/D7b §4.15.7: a closed or locked door blocks the exit —
+	// session-only refusal, no room.left/room.entered, no state
+	// change. An open door (or no door) walks as an ordinary exit.
+	if block := e.doorBlock(c.Room, p.Word); block != "" {
+		return Outcome{Refusal: block}
+	}
 	from := c.Room
 	c.Room = target
-	return Outcome{
+	out = Outcome{
 		AfterLines: e.roomBlockLines(charID, target, true),
 		Events: []event.Event{
 			{
@@ -304,6 +1557,11 @@ func (e *Engine) handleGo(charID string, p verbs.Parsed) Outcome {
 			},
 		},
 	}
+	// Q2b §9.2: this room.entered is the goto trigger (drain phase).
+	qevs, qdirty := e.questFireEnter(c)
+	out.Events = append(out.Events, qevs...)
+	out.Dirty = qdirty
+	return out
 }
 
 // --- items ------------------------------------------------------------------
@@ -314,6 +1572,13 @@ func (e *Engine) handleGet(charID string, p verbs.Parsed) Outcome {
 	c, out := e.requireActor(charID)
 	if c == nil {
 		return out
+	}
+	// D6b §4.15.5: `get <item> from <container>` (alias take) — the
+	// pass-through form resolves the item inside the named container
+	// (not the carried pool); the move always succeeds and is silent
+	// (§5.7: the inventory view is the state).
+	if p.Text != "" {
+		return e.getFromContainer(c, p.Text)
 	}
 	if p.Item == nil {
 		return Outcome{Refusal: verbs.RefusalNoItem}
@@ -330,13 +1595,119 @@ func (e *Engine) handleGet(charID string, p verbs.Parsed) Outcome {
 	}
 	it.Holder = charID
 	it.Room = ""
-	return Outcome{Events: []event.Event{{
+	out = Outcome{Events: []event.Event{{
 		Type:    event.TypeItemAcquired,
 		Actor:   refOf(c),
 		Subject: e.itemRef(*it),
 		Room:    c.Room,
 		Data:    map[string]any{"itemtype": it.Itemtype, "cause": "picked_up"},
 	}}}
+	// Q2b §9.2: drain-phase pack mutation — re-check acquire steps.
+	qevs, qdirty := e.questFirePack(c)
+	out.Events = append(out.Events, qevs...)
+	out.Dirty = qdirty
+	return out
+}
+
+// getFromContainer runs the D6b §4.15.5 from-form: resolve the
+// container (pack or ground, §3.3 shape), then the item among its
+// contents; not-found refuses naming the container. The holder write
+// is silent and marks the tick dirty so the move saves.
+func (e *Engine) getFromContainer(c *store.Character, text string) Outcome {
+	low := strings.ToLower(text)
+	idx := strings.LastIndex(low, " from ")
+	if idx < 0 {
+		return Outcome{Refusal: refusalNotInPack}
+	}
+	itemWord := strings.TrimSpace(text[:idx])
+	contWord := strings.TrimSpace(text[idx+len(" from "):])
+	if itemWord == "" || contWord == "" {
+		return Outcome{Refusal: refusalNotInPack}
+	}
+	cont, ref := e.resolveReachable(c.ID, c.Room, contWord)
+	if cont == nil {
+		if ref != "" {
+			return Outcome{Refusal: ref}
+		}
+		return Outcome{Refusal: refusalNotInPack}
+	}
+	item, iref := e.resolveInContainer(cont.ID, itemWord)
+	if item == nil {
+		if iref != "" {
+			return Outcome{Refusal: iref}
+		}
+		return Outcome{Refusal: fmt.Sprintf(refusalNotInContFmt, stripArticle(e.itemName(cont.Itemtype)))}
+	}
+	item.Holder = c.ID
+	item.Room = ""
+	out := Outcome{Dirty: true} // silent success (§5.7)
+	// Q2b §9.2: drain-phase pack mutation — re-check acquire steps.
+	qevs, qdirty := e.questFirePack(c)
+	out.Events = append(out.Events, qevs...)
+	out.Dirty = out.Dirty || qdirty
+	return out
+}
+
+// handlePut moves an item from the pack into a container in the pack
+// (D6b §4.15.5): `put <item> in <container>` is parsed here (the verb
+// is text, §3.2), both names resolved §3.3-shape, every refusal
+// text-only with nothing moved. Success is a silent holder write —
+// the inventory view is the state (§5.7) — and marks the tick dirty
+// so the move saves. Depth is 1: a container never holds a container.
+func (e *Engine) handlePut(charID string, p verbs.Parsed) Outcome {
+	c, out := e.requireActor(charID)
+	if c == nil {
+		return out
+	}
+	low := strings.ToLower(p.Text)
+	idx := strings.LastIndex(low, " in ")
+	if idx < 0 {
+		return Outcome{Refusal: refusalNotInPack} // no container side named
+	}
+	itemWord := strings.TrimSpace(p.Text[:idx])
+	contWord := strings.TrimSpace(p.Text[idx+len(" in "):])
+	if itemWord == "" || contWord == "" {
+		return Outcome{Refusal: refusalNotInPack}
+	}
+	item, ref := e.resolveReachable(charID, c.Room, itemWord)
+	if item == nil {
+		if ref != "" {
+			return Outcome{Refusal: ref}
+		}
+		return Outcome{Refusal: refusalNotInPack}
+	}
+	cont, ref := e.resolveReachable(charID, c.Room, contWord)
+	if cont == nil {
+		if ref != "" {
+			return Outcome{Refusal: ref}
+		}
+		return Outcome{Refusal: refusalNotInPack}
+	}
+	if cont.Holder != charID {
+		return Outcome{Refusal: refusalNotInPack} // container not in the pack
+	}
+	if item.Holder != charID {
+		return Outcome{Refusal: refusalNotInPack} // item not in the pack
+	}
+	itype := e.itemtypeByID(cont.Itemtype)
+	if itype == nil || itype.Behaviour != "container" {
+		return Outcome{Refusal: refusalNotContainer}
+	}
+	if itemType := e.itemtypeByID(item.Itemtype); itemType != nil &&
+		itemType.Behaviour == "container" {
+		return Outcome{Refusal: refusalDepth}
+	}
+	if len(e.contentsOf(cont.ID)) >= itype.Capacity {
+		return Outcome{Refusal: fmt.Sprintf(refusalFullFmt, stripArticle(e.itemName(cont.Itemtype)))}
+	}
+	item.Holder = cont.ID
+	item.Room = ""
+	out = Outcome{Dirty: true} // silent success (§5.7)
+	// Q2b §9.2: drain-phase pack mutation — re-check acquire steps.
+	qevs, qdirty := e.questFirePack(c)
+	out.Events = append(out.Events, qevs...)
+	out.Dirty = out.Dirty || qdirty
+	return out
 }
 
 // handleDrop puts a carried item on the room's ground and emits
@@ -365,6 +1736,87 @@ func (e *Engine) handleDrop(charID string, p verbs.Parsed) Outcome {
 		Room:    c.Room,
 		Data:    map[string]any{"itemtype": it.Itemtype},
 	}}}
+}
+
+// handleUse consumes a D6a §4.15.4 consumable from the pack: the
+// item must be held (a ground or missing item refuses), the
+// itemtype behaviour must be consumable, and the effect must not be
+// already full. Success applies the clamped effect, removes the item
+// instance, and emits item.used (audience room).
+func (e *Engine) handleUse(charID string, p verbs.Parsed) Outcome {
+	c, out := e.requireActor(charID)
+	if c == nil {
+		return out
+	}
+	var held *store.Item
+	if p.Item != nil {
+		if it := e.itemByID(p.Item.ID); it != nil && it.Holder == charID {
+			held = it
+		}
+	}
+	if held == nil {
+		return Outcome{Refusal: refusalNotInPack}
+	}
+	itype := e.itemtypeByID(held.Itemtype)
+	if itype == nil || (itype.Behaviour != "consumable" && itype.Behaviour != "charged") {
+		return Outcome{Refusal: refusalNotConsumable}
+	}
+	amount := itype.Amount
+	// The effect pair and the full-refusals are D6a's exactly (D6c
+	// §4.15.6): a refused use returns here, before any charge is
+	// read or decremented — a refused use costs nothing.
+	switch itype.Effect {
+	case "hunger":
+		if c.Hunger >= 100 {
+			return Outcome{Refusal: refusalNotHungry}
+		}
+		c.Hunger = min(100, c.Hunger+amount)
+	case "thirst":
+		if c.Thirst >= 100 {
+			return Outcome{Refusal: refusalNotThirsty}
+		}
+		c.Thirst = min(100, c.Thirst+amount)
+	case "hp":
+		if c.HP >= c.MaxHP {
+			return Outcome{Refusal: refusalFullHealth}
+		}
+		c.HP = min(c.MaxHP, c.HP+amount)
+	default:
+		// §7.5 rule 10 refuses a consumable or charged item without
+		// a known effect at load; defensive for hand-built worlds.
+		return Outcome{Refusal: refusalNotConsumable}
+	}
+	subject := e.itemRef(*held)
+	spend := true // a consumable is gone after one use
+	if itype.Behaviour == "charged" {
+		if charges := chargesOf(held, itype) - 1; charges > 0 {
+			held.Charges = charges // stays in the pack while > 0
+			spend = false
+		}
+		// at 0 the instance is spent and removed (§4.15.6) — no
+		// zero-charge item lingers.
+	}
+	if spend {
+		e.st.Items = slices.DeleteFunc(e.st.Items, func(it store.Item) bool {
+			return it.ID == held.ID
+		})
+	}
+	out = Outcome{Events: []event.Event{{
+		Type:    event.TypeItemUsed,
+		Actor:   refOf(c),
+		Subject: subject,
+		Room:    c.Room,
+		Data: map[string]any{
+			"itemtype": itype.ID,
+			"effect":   itype.Effect,
+			"amount":   amount,
+		},
+	}}}
+	// Q2b §9.2: drain-phase pack mutation — re-check acquire steps.
+	qevs, qdirty := e.questFirePack(c)
+	out.Events = append(out.Events, qevs...)
+	out.Dirty = qdirty
+	return out
 }
 
 // --- combat -----------------------------------------------------------------
@@ -428,25 +1880,31 @@ func (e *Engine) handleFlee(charID string, p verbs.Parsed) Outcome {
 	if foe, ok := e.st.Characters[other]; ok {
 		evs[0].Subject = refOf(foe)
 	}
-	return Outcome{
+	evs = append(evs,
+		event.Event{
+			Type:  event.TypeRoomLeft,
+			Actor: refOf(c),
+			Room:  from,
+			Data:  map[string]any{"to": target, "direction": dir},
+		},
+		event.Event{
+			Type:  event.TypeRoomEntered,
+			Actor: refOf(c),
+			Room:  target,
+			Data:  map[string]any{"from": from, "direction": dir},
+		},
+	)
+	out = Outcome{
 		// §5.5: the block follows the break-off/arrival lines, same
 		// shape as a go arrival (session-only, no seq).
 		AfterLines: e.roomBlockLines(charID, target, true),
-		Events: append(evs,
-			event.Event{
-				Type:  event.TypeRoomLeft,
-				Actor: refOf(c),
-				Room:  from,
-				Data:  map[string]any{"to": target, "direction": dir},
-			},
-			event.Event{
-				Type:  event.TypeRoomEntered,
-				Actor: refOf(c),
-				Room:  target,
-				Data:  map[string]any{"from": from, "direction": dir},
-			},
-		),
+		Events:     evs,
 	}
+	// Q2b §9.2: this room.entered is the goto trigger (drain phase).
+	qevs, qdirty := e.questFireEnter(c)
+	out.Events = append(out.Events, qevs...)
+	out.Dirty = qdirty
+	return out
 }
 
 // --- trade ------------------------------------------------------------------
@@ -478,7 +1936,7 @@ func (e *Engine) handleSell(charID string, p verbs.Parsed) Outcome {
 	price := e.itemValue(it.Itemtype)
 	e.st.Items = append(e.st.Items[:idx], e.st.Items[idx+1:]...)
 	c.Marks += price
-	return Outcome{Events: []event.Event{{
+	out = Outcome{Events: []event.Event{{
 		Type:  event.TypeShopTransaction,
 		Actor: refOf(c),
 		Room:  c.Room,
@@ -489,6 +1947,11 @@ func (e *Engine) handleSell(charID string, p verbs.Parsed) Outcome {
 			"direction": "sell",
 		},
 	}}}
+	// Q2b §9.2: drain-phase pack mutation — re-check acquire steps.
+	qevs, qdirty := e.questFirePack(c)
+	out.Events = append(out.Events, qevs...)
+	out.Dirty = qdirty
+	return out
 }
 
 // handleList shows what the broker buys: every itemtype worth marks,
@@ -514,6 +1977,154 @@ func (e *Engine) handleList(charID string, p verbs.Parsed) Outcome {
 		return Outcome{Lines: []string{noBuysLine}}
 	}
 	return Outcome{Lines: []string{"The broker buys: " + strings.Join(parts, ", ") + "."}}
+}
+
+// offerPrice is the Q1b buy-side offer rule (§9.1): the itemtype's
+// authored price when present, else its value — and only for
+// itemtypes with value > 0, mirroring the sell side's buy-every
+// rule. 0 means the broker does not offer the itemtype. Pure, so the
+// transaction and Q3a/Q3b's listing line read the same rule.
+func offerPrice(it *content.Itemtype) int {
+	if it == nil || it.Value <= 0 {
+		return 0
+	}
+	if it.Price > 0 {
+		return it.Price
+	}
+	return it.Value
+}
+
+// buyFromBroker runs the Q1b broker purchase transaction (§9.1): the
+// offer price leaves the character's marks and a fresh item instance
+// enters their hold. Infinite stock in v1 — content is never consumed
+// and no stock state exists in the save; a purchase is a transaction,
+// not regen (§4.7 untouched). Checks run in the sell side's order:
+// actor, then the §3.2 merchant-absent refusal (the §4.13 pin —
+// same rule for the buy side), then the ware, then the purse.
+//
+// State only: no events, no lines. The `buy` verb's grammar, listing
+// and purchase events wrap this entry point (handleBuy); it stays
+// absent from DefaultHandlers itself (verbs 40 — `buy` is the entry).
+func (e *Engine) buyFromBroker(charID, slug string) Outcome {
+	c, out := e.requireActor(charID)
+	if c == nil {
+		return out
+	}
+	if !e.brokerHere(c.Room) {
+		return Outcome{Refusal: refusalBrokerAbsent}
+	}
+	it := e.itemtypeOf(slug)
+	price := offerPrice(it)
+	if price <= 0 {
+		return Outcome{Refusal: refusalNotOffered}
+	}
+	if c.Marks < price {
+		return Outcome{Refusal: refusalNoMarks}
+	}
+	c.Marks -= price
+	e.st.Items = append(e.st.Items, store.Item{
+		ID: e.newItemID(), Itemtype: it.ID, Holder: charID,
+	})
+	// Q2b §9.2: drain-phase pack mutation — re-check acquire steps.
+	qevs, qdirty := e.questFirePack(c)
+	return Outcome{Events: qevs, Dirty: qdirty}
+}
+
+// handleBuy wires the `buy` verb (Q3a §9.3, Q3b §5.6): Guild trade,
+// text shape, empty remainder = the buy-side listing (session-only
+// Lines, no event — the §3.3 carve-out reaches `buy` at the parser).
+// A phrase resolves against the broker's offered itemtypes (value >
+// 0) by unique case-insensitive prefix of display name or itemtype
+// slug, content order — stock only, never reach: instances are not
+// consulted and stock is infinite. Ambiguous names the matches; no
+// match (including a not-offered ware) is the §5.6 refusal. Success
+// wraps buyFromBroker (one instance per command) and composes the
+// two existing §2.4 rows ahead of any quest events: shop.transaction
+// (direction buy, quantity 1) for the room and item.acquired (cause
+// bought) for the actor — both §5.6 buy rows, no new event type.
+func (e *Engine) handleBuy(charID string, p verbs.Parsed) Outcome {
+	c, out := e.requireActor(charID)
+	if c == nil {
+		return out
+	}
+	if !e.brokerHere(c.Room) {
+		return Outcome{Refusal: refusalBrokerAbsent}
+	}
+	if p.Text == "" {
+		// Bare `buy`: the buy-side listing — offered itemtypes in
+		// content order at price-else-value, mirroring `list`'s shape.
+		var parts []string
+		if e.world != nil {
+			for i := range e.world.Itemtypes {
+				it := &e.world.Itemtypes[i]
+				if price := offerPrice(it); price > 0 {
+					parts = append(parts, it.Name+" ("+strconv.Itoa(price)+" marks)")
+				}
+			}
+		}
+		if len(parts) == 0 {
+			return Outcome{Lines: []string{noSellsLine}}
+		}
+		return Outcome{Lines: []string{"The broker sells: " + strings.Join(parts, ", ") + "."}}
+	}
+	low := strings.ToLower(p.Text)
+	var matches []*content.Itemtype
+	if e.world != nil {
+		for i := range e.world.Itemtypes {
+			it := &e.world.Itemtypes[i]
+			if offerPrice(it) <= 0 {
+				continue // value ≤ 0: not offered
+			}
+			if strings.HasPrefix(strings.ToLower(it.Name), low) ||
+				strings.HasPrefix(strings.ToLower(it.ID), low) {
+				matches = append(matches, it)
+			}
+		}
+	}
+	var target *content.Itemtype
+	switch len(matches) {
+	case 0:
+		return Outcome{Refusal: refusalNotOffered}
+	case 1:
+		target = matches[0]
+	default:
+		names := make([]string, len(matches))
+		for i, m := range matches {
+			names[i] = m.Name
+		}
+		return Outcome{Refusal: fmt.Sprintf(verbs.RefusalAmbiguousFmt, strings.Join(names, ", "))}
+	}
+	price := offerPrice(target)
+	before := len(e.st.Items)
+	out = e.buyFromBroker(charID, target.ID)
+	if out.Refusal != "" {
+		return out // broker / ware / purse refusals, state untouched
+	}
+	// buyFromBroker appended exactly one instance on success — the
+	// acquired subject of item.acquired.
+	var subj event.Ref
+	if len(e.st.Items) > before {
+		subj = e.itemRef(e.st.Items[len(e.st.Items)-1])
+	}
+	bought := []event.Event{{
+		Type:  event.TypeShopTransaction,
+		Actor: refOf(c),
+		Room:  c.Room,
+		Data: map[string]any{
+			"itemtype":  target.ID,
+			"quantity":  1,
+			"price":     price,
+			"direction": "buy",
+		},
+	}, {
+		Type:    event.TypeItemAcquired,
+		Actor:   refOf(c),
+		Subject: subj,
+		Room:    c.Room,
+		Data:    map[string]any{"itemtype": target.ID, "cause": "bought"},
+	}}
+	out.Events = append(bought, out.Events...)
+	return out
 }
 
 // --- world lookups (tick-goroutine only) ------------------------------------
@@ -623,6 +2234,390 @@ func (e *Engine) itemIndex(id string) int {
 
 // itemName resolves an itemtype slug to its display name; an unknown
 // slug renders as itself (defensive — state refs are validated).
+// --- D7a doors (§4.15.7) ---------------------------------------------------
+
+// doorKey is the canonical doors-map key for a link: the two room
+// ids sorted lexicographically joined by "~", then the direction
+// FROM the smaller id — both sides compute the same key (the north
+// exit of exchange to gate is "exchange~gate:north", and gate's
+// south exit resolves to the same).
+func doorKey(room, dir, target string) string {
+	if room < target {
+		return room + "~" + target + ":" + dir
+	}
+	return target + "~" + room + ":" + oppositeDir(dir)
+}
+
+// oppositeDir maps a direction word to its opposite (§3.2 direction
+// order); anything else is returned unchanged (never reached for a
+// parsed direction).
+func oppositeDir(dir string) string {
+	switch dir {
+	case "north":
+		return "south"
+	case "south":
+		return "north"
+	case "east":
+		return "west"
+	case "west":
+		return "east"
+	}
+	return dir
+}
+
+// doorBlock returns the §4.15.7 go-refusal for an announced exit of
+// room in direction dir: "" when walkable (no door, or open), else
+// "The <name> is closed." or — D7b — "The <name> is locked.".
+func (e *Engine) doorBlock(room, dir string) string {
+	if e.world == nil {
+		return ""
+	}
+	rm := e.roomByID(room)
+	if rm == nil {
+		return ""
+	}
+	for _, x := range rm.Exits {
+		if string(x.Direction) != dir || x.State != content.Announced || x.Door == nil {
+			continue
+		}
+		switch e.st.Doors[doorKey(room, dir, x.Target)] {
+		case "open":
+			return ""
+		case "locked":
+			return fmt.Sprintf(refusalDoorLockedFmt, x.Door.Name)
+		default: // absent or closed
+			return fmt.Sprintf(refusalDoorShutFmt, x.Door.Name)
+		}
+	}
+	return ""
+}
+
+// doorExit pairs a door with the exit that carries it.
+type doorExit struct {
+	door   *content.Door
+	dir    string
+	target string
+}
+
+// matchDoor resolves open/close's word against the doors of room: a
+// direction word (full or short, case-insensitive) names that exit's
+// door; otherwise a case-insensitive substring of the door's name —
+// the D7a DONE pins both `open oak` and `open door` against the name
+// "oak door", which a strict name-prefix cannot do (flagged).
+// Ambiguity refuses naming the matches (§3.3 shape); no match
+// refuses You see no such thing.
+func (e *Engine) matchDoor(room, word string) (doorExit, string) {
+	var zero doorExit
+	rm := e.roomByID(room)
+	if rm == nil {
+		return zero, verbs.RefusalNoItem
+	}
+	var doors []doorExit
+	for _, x := range rm.Exits {
+		if x.Door != nil {
+			doors = append(doors, doorExit{x.Door, string(x.Direction), x.Target})
+		}
+	}
+	if len(doors) == 0 {
+		return zero, verbs.RefusalNoItem
+	}
+	if d, ok := lookDir(word); ok {
+		for _, de := range doors {
+			if de.dir == d {
+				return de, ""
+			}
+		}
+	}
+	low := strings.ToLower(word)
+	var matches []doorExit
+	for _, de := range doors {
+		if strings.Contains(strings.ToLower(de.door.Name), low) {
+			matches = append(matches, de)
+		}
+	}
+	switch len(matches) {
+	case 0:
+		return zero, verbs.RefusalNoItem
+	case 1:
+		return matches[0], ""
+	default:
+		names := make([]string, len(matches))
+		for i, m := range matches {
+			names[i] = m.door.Name
+		}
+		return zero, fmt.Sprintf(verbs.RefusalAmbiguousFmt, strings.Join(names, ", "))
+	}
+}
+
+// handleOpen and handleClose toggle a door in the actor's room
+// (D7a §4.15.7): resolve by direction word or name prefix, refuse
+// when already in the requested state, write the one canonical
+// doors key, and emit door.changed (audience room). A bare word
+// refuses Which way? (§3.6 — the word is required here even though
+// the arity rule would allow it to be absent).
+func (e *Engine) handleOpen(charID string, p verbs.Parsed) Outcome {
+	return e.toggleDoor(charID, p, true)
+}
+
+func (e *Engine) handleClose(charID string, p verbs.Parsed) Outcome {
+	return e.toggleDoor(charID, p, false)
+}
+
+// handleLock runs D7b §4.15.7 §5: a keyed door, shut and unlocked,
+// becomes locked and emits door.changed {state: "locked"}. Session-
+// only refusals otherwise; no state change on a refusal.
+func (e *Engine) handleLock(charID string, p verbs.Parsed) Outcome {
+	c, out := e.requireActor(charID)
+	if c == nil {
+		return out
+	}
+	if p.Word == "" {
+		return Outcome{Refusal: verbs.RefusalWord}
+	}
+	de, ref := e.matchDoor(c.Room, p.Word)
+	if ref != "" {
+		return Outcome{Refusal: ref}
+	}
+	if de.door.Key == "" {
+		return Outcome{Refusal: refusalNoLock}
+	}
+	key := doorKey(c.Room, de.dir, de.target)
+	switch e.st.Doors[key] {
+	case "open":
+		return Outcome{Refusal: refusalMustBeClosed}
+	case "locked":
+		return Outcome{Refusal: refusalAlreadyLocked}
+	}
+	if e.st.Doors == nil {
+		e.st.Doors = map[string]string{}
+	}
+	e.st.Doors[key] = "locked"
+	return Outcome{Events: []event.Event{{
+		Type:  event.TypeDoorChanged,
+		Actor: refOf(c),
+		Room:  c.Room,
+		Data: map[string]any{
+			"door":      de.door.Name,
+			"direction": de.dir,
+			"state":     "locked",
+		},
+	}}}
+}
+
+// handleUnlock runs D7b §4.15.7 §5: the actor's pack must hold an
+// instance of the door's key itemtype (not consumed); locked becomes
+// closed and emits door.changed {state: "closed"}.
+func (e *Engine) handleUnlock(charID string, p verbs.Parsed) Outcome {
+	c, out := e.requireActor(charID)
+	if c == nil {
+		return out
+	}
+	if p.Word == "" {
+		return Outcome{Refusal: verbs.RefusalWord}
+	}
+	de, ref := e.matchDoor(c.Room, p.Word)
+	if ref != "" {
+		return Outcome{Refusal: ref}
+	}
+	if de.door.Key == "" {
+		return Outcome{Refusal: refusalNoLock}
+	}
+	key := doorKey(c.Room, de.dir, de.target)
+	if e.st.Doors[key] != "locked" {
+		return Outcome{Refusal: refusalNotLocked}
+	}
+	haveKey := false
+	for _, it := range e.st.Items {
+		if it.Holder == charID && it.Itemtype == de.door.Key {
+			haveKey = true // any instance; the key is not consumed
+			break
+		}
+	}
+	if !haveKey {
+		return Outcome{Refusal: fmt.Sprintf(refusalDoorLockedFmt, de.door.Name)}
+	}
+	e.st.Doors[key] = "closed"
+	return Outcome{Events: []event.Event{{
+		Type:  event.TypeDoorChanged,
+		Actor: refOf(c),
+		Room:  c.Room,
+		Data: map[string]any{
+			"door":      de.door.Name,
+			"direction": de.dir,
+			"state":     "closed",
+		},
+	}}}
+}
+
+// handlePick is D7b's untrained fallback: with no skill system it
+// always refuses — after the door resolves, so an unknown door is
+// still You see no such thing. Nothing changes, no event.
+func (e *Engine) handlePick(charID string, p verbs.Parsed) Outcome {
+	c, out := e.requireActor(charID)
+	if c == nil {
+		return out
+	}
+	if p.Word == "" {
+		return Outcome{Refusal: verbs.RefusalWord}
+	}
+	if _, ref := e.matchDoor(c.Room, p.Word); ref != "" {
+		return Outcome{Refusal: ref}
+	}
+	return Outcome{Refusal: refusalCantPick}
+}
+
+func (e *Engine) toggleDoor(charID string, p verbs.Parsed, open bool) Outcome {
+	c, out := e.requireActor(charID)
+	if c == nil {
+		return out
+	}
+	if p.Word == "" {
+		return Outcome{Refusal: verbs.RefusalWord}
+	}
+	de, ref := e.matchDoor(c.Room, p.Word)
+	if ref != "" {
+		return Outcome{Refusal: ref}
+	}
+	key := doorKey(c.Room, de.dir, de.target)
+	if open && e.st.Doors[key] == "open" {
+		return Outcome{Refusal: refusalAlreadyOpen}
+	}
+	// D7b: a locked door neither opens (the lock is the blocker —
+	// judged, §4.15.7 pins no open-on-locked text) nor re-closes
+	// (locked already implies shut; the existing "already closed"
+	// branch catches it — no keyless unlock bypass).
+	if open && e.st.Doors[key] == "locked" {
+		return Outcome{Refusal: fmt.Sprintf(refusalDoorLockedFmt, de.door.Name)}
+	}
+	if !open && e.st.Doors[key] != "open" {
+		return Outcome{Refusal: refusalAlreadyClosed}
+	}
+	if e.st.Doors == nil {
+		e.st.Doors = map[string]string{}
+	}
+	state := "closed"
+	if open {
+		state = "open"
+	}
+	e.st.Doors[key] = state
+	return Outcome{Events: []event.Event{{
+		Type:  event.TypeDoorChanged,
+		Actor: refOf(c),
+		Room:  c.Room,
+		Data: map[string]any{
+			"door":      de.door.Name,
+			"direction": de.dir,
+			"state":     state,
+		},
+	}}}
+}
+
+// reachPool does §3.3's item match over one pool: case-insensitive
+// prefix against display name or itemtype slug; a unique match wins,
+// several refuse naming them (amb non-empty), none → (nil, ""). The
+// pointer addresses the live record in e.st.Items.
+func (e *Engine) reachPool(match func(*store.Item) bool, word string) (it *store.Item, amb string) {
+	low := strings.ToLower(word)
+	var matches []*store.Item
+	for i := range e.st.Items {
+		cand := &e.st.Items[i]
+		if !match(cand) {
+			continue
+		}
+		if strings.HasPrefix(strings.ToLower(e.itemName(cand.Itemtype)), low) ||
+			strings.HasPrefix(strings.ToLower(cand.Itemtype), low) {
+			matches = append(matches, cand)
+		}
+	}
+	switch len(matches) {
+	case 0:
+		return nil, ""
+	case 1:
+		return matches[0], ""
+	default:
+		names := make([]string, len(matches))
+		for i, m := range matches {
+			names[i] = e.itemName(m.Itemtype)
+		}
+		return nil, fmt.Sprintf(verbs.RefusalAmbiguousFmt, strings.Join(names, ", "))
+	}
+}
+
+// resolveReachable resolves word to an item in the actor's pack first,
+// then the room's ground — §3.3's shape for the D6b handlers. The
+// refusal return is the ambiguity text or "" (the caller supplies its
+// own not-found refusal).
+func (e *Engine) resolveReachable(charID, room, word string) (*store.Item, string) {
+	if it, ref := e.reachPool(func(it *store.Item) bool {
+		return it.Holder == charID
+	}, word); it != nil || ref != "" {
+		return it, ref
+	}
+	return e.reachPool(func(it *store.Item) bool {
+		return it.Holder == "" && it.Room == room
+	}, word)
+}
+
+// resolveInContainer resolves word among a container's contents
+// (holder == the container's id, D6b §4.15.5).
+func (e *Engine) resolveInContainer(containerID, word string) (*store.Item, string) {
+	return e.reachPool(func(it *store.Item) bool {
+		return it.Holder == containerID
+	}, word)
+}
+
+// contentsOf lists a container's contents in item-id order (§4.15.5).
+func (e *Engine) contentsOf(containerID string) []*store.Item {
+	var out []*store.Item
+	for i := range e.st.Items {
+		if e.st.Items[i].Holder == containerID {
+			out = append(out, &e.st.Items[i])
+		}
+	}
+	slices.SortFunc(out, func(a, b *store.Item) int { return strings.Compare(a.ID, b.ID) })
+	return out
+}
+
+// chargesOf resolves a charged instance's remaining uses (D6c
+// §4.15.6): a stored 0 means "not yet initialised" — an omitempty
+// int cannot distinguish 0 from absent, and a spent item is removed
+// rather than stored at 0 — so the read falls back to the itemtype's
+// charges. The caller checks the behaviour first.
+func chargesOf(it *store.Item, itype *content.Itemtype) int {
+	if it.Charges > 0 {
+		return it.Charges
+	}
+	return itype.Charges
+}
+
+// stripArticle renders the §4.15.5 <name> (D6c fold-in): the display
+// name minus a leading "a ", "an " or "the " ("a satchel" → "satchel")
+// so the container formats read "The satchel is full." itemName's
+// general behaviour (inventory, resolver matching) is unchanged — the
+// strip is scoped to the §4.15.5 render sites.
+func stripArticle(name string) string {
+	low := strings.ToLower(name)
+	for _, art := range []string{"a ", "an ", "the "} {
+		if strings.HasPrefix(low, art) && len(name) > len(art) {
+			return name[len(art):]
+		}
+	}
+	return name
+}
+
+// itemtypeByID is the content itemtype lookup for the tick goroutine.
+func (e *Engine) itemtypeByID(slug string) *content.Itemtype {
+	if e.world == nil {
+		return nil
+	}
+	for i := range e.world.Itemtypes {
+		if e.world.Itemtypes[i].ID == slug {
+			return &e.world.Itemtypes[i]
+		}
+	}
+	return nil
+}
+
 func (e *Engine) itemName(slug string) string {
 	if e.world != nil {
 		for _, it := range e.world.Itemtypes {
@@ -647,6 +2642,20 @@ func (e *Engine) itemValue(slug string) int {
 	return 0
 }
 
+// itemtypeOf returns the content itemtype with the given slug, or nil
+// — the buy side's catalog lookup (itemName/itemValue are the display
+// and sell-side forms of the same scan).
+func (e *Engine) itemtypeOf(slug string) *content.Itemtype {
+	if e.world != nil {
+		for i := range e.world.Itemtypes {
+			if e.world.Itemtypes[i].ID == slug {
+				return &e.world.Itemtypes[i]
+			}
+		}
+	}
+	return nil
+}
+
 // itemRef is the §2.2 item Ref of an emitted event: instance id and
 // display name.
 func (e *Engine) itemRef(it store.Item) event.Ref {
@@ -660,4 +2669,12 @@ func newNoticeID() string {
 	var b [8]byte
 	_, _ = rand.Read(b[:]) // crypto/rand never fails on this platform
 	return "n_" + hex.EncodeToString(b[:])
+}
+
+// newMailID mints m_<16 hex> (§4.2 D11a), the mail twin of n_/ch_.
+// crypto/rand, same as newNoticeID.
+func newMailID() string {
+	var b [8]byte
+	_, _ = rand.Read(b[:]) // crypto/rand never fails on this platform
+	return "m_" + hex.EncodeToString(b[:])
 }

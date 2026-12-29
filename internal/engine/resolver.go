@@ -39,7 +39,7 @@ func (r *worldResolver) Characters() []verbs.CharacterRef {
 		if id == r.charID || c.Dead || c.Room != r.room {
 			continue
 		}
-		out = append(out, verbs.CharacterRef{ID: c.ID, Name: c.Name})
+		out = append(out, verbs.CharacterRef{ID: c.ID, Name: c.Name, Sdesc: c.Sdesc})
 	}
 	return out
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"net"
 	"net/http"
 	"reflect"
 	"strings"
@@ -16,7 +17,7 @@ import (
 	"github.com/lee8oi/peermoor/internal/event"
 	"github.com/lee8oi/peermoor/internal/render"
 	"github.com/lee8oi/peermoor/internal/store"
-	"github.com/lee8oi/peermoor/ws"
+	ws "github.com/lee8oi/websockets"
 )
 
 const (
@@ -314,10 +315,48 @@ type wsConn struct {
 	state  stateMsg     // last state frame sent (§6.2 resend rule)
 }
 
+// SetOrigins installs the browser Origin allowlist for /ws (§6.1 —
+// cross-site WebSocket hijacking defence, RFC 6455 §10.2). The
+// websockets option is constructed HERE, once: an invalid entry
+// panics at setup (startup), never on a request — the module's rule.
+// Call it before serving; an empty list leaves origin checking off
+// (behaviour unchanged). CheckOrigin is deliberately unused: it
+// would win over AllowOrigins.
+func (s *Server) SetOrigins(origins ...string) {
+	if len(origins) == 0 {
+		s.originOpt = nil
+		return
+	}
+	s.originOpt = ws.AllowOrigins(origins...)
+}
+
+// LocalOrigins returns the same-origin browser origins for a page
+// served from addr (host:port): the two loopback forms with addr's
+// port — exactly what the embedded page sends back to /ws on the
+// dev listener (§6.1, web/app.js dials location.host). An addr with
+// no usable port yields nil (no allowlist → checking stays off).
+// http only: the TLS/production origin belongs to the VPS task.
+func LocalOrigins(addr string) []string {
+	_, port, err := net.SplitHostPort(addr)
+	if err != nil || port == "" {
+		return nil
+	}
+	return []string{
+		"http://127.0.0.1:" + port,
+		"http://localhost:" + port,
+	}
+}
+
 // HandleWS upgrades r to a WebSocket (§6.1) and runs one browser
 // session: envelope dispatch, resume tokens, keepalive.
 func (s *Server) HandleWS(w http.ResponseWriter, r *http.Request) {
-	conn, err := ws.Upgrade(w, r, ws.MaxMessage(wsMaxMessage))
+	// Options are assembled per request from prebuilt values; the
+	// AllowOrigins option itself was constructed once in SetOrigins.
+	opts := []ws.Option{ws.MaxReadMessage(wsMaxMessage)}
+	if s.originOpt != nil {
+		opts = append(opts, s.originOpt)
+	}
+	conn, err := ws.Upgrade(w, r, opts...)
 	if err != nil {
 		return
 	}

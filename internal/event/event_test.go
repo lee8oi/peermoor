@@ -15,6 +15,10 @@ var wantTypes = map[string]string{
 	"room.entered":         TypeRoomEntered,
 	"room.left":            TypeRoomLeft,
 	"chat.spoken":          TypeChatSpoken,
+	"chat.whispered":       TypeChatWhispered,
+	"page.sent":            TypePageSent,
+	"channel.spoken":       TypeChannelSpoken, // D10b
+	"mail.sent":            TypeMailSent,      // D11a
 	"emote.performed":      TypeEmotePerformed,
 	"notice.posted":        TypeNoticePosted,
 	"link.announced":       TypeLinkAnnounced,
@@ -29,12 +33,18 @@ var wantTypes = map[string]string{
 	"character.level_up":   TypeCharacterLevelUp,
 	"item.dropped":         TypeItemDropped,
 	"item.acquired":        TypeItemAcquired,
+	"item.used":            TypeItemUsed,
 	"shop.transaction":     TypeShopTransaction,
+	"door.changed":         TypeDoorChanged,
+	"quest.accepted":       TypeQuestAccepted,
+	"quest.step_advanced":  TypeQuestStepAdvanced,
+	"quest.completed":      TypeQuestCompleted,
+	"quest.abandoned":      TypeQuestAbandoned,
 }
 
 func TestTypeNames(t *testing.T) {
-	if len(wantTypes) != 20 {
-		t.Fatalf("wantTypes has %d entries, §2.4 defines 20", len(wantTypes))
+	if len(wantTypes) != 30 {
+		t.Fatalf("wantTypes has %d entries, §2.4 defines 30", len(wantTypes))
 	}
 	for literal, constant := range wantTypes {
 		if constant != literal {
@@ -51,8 +61,8 @@ func TestTypeNames(t *testing.T) {
 			t.Errorf("type %q not in the §2.4 table", name)
 		}
 	}
-	if len(Types()) != 20 {
-		t.Errorf("Types() has %d entries, want 20", len(Types()))
+	if len(Types()) != 30 {
+		t.Errorf("Types() has %d entries, want 30", len(Types()))
 	}
 	for literal := range wantTypes {
 		if !seen[literal] {
@@ -62,7 +72,10 @@ func TestTypeNames(t *testing.T) {
 }
 
 func TestAudienceCoversEveryType(t *testing.T) {
-	valid := map[Audience]bool{AudienceRoom: true, AudienceActor: true, AudienceWorld: true}
+	valid := map[Audience]bool{
+		AudienceRoom: true, AudienceActor: true, AudienceSubject: true,
+		AudienceChannel: true, AudienceWorld: true,
+	}
 
 	for _, name := range Types() {
 		a, ok := AudienceOf(name)
@@ -71,7 +84,7 @@ func TestAudienceCoversEveryType(t *testing.T) {
 			continue
 		}
 		if !valid[a] {
-			t.Errorf("type %q: audience %q not in {room, actor, world}", name, a)
+			t.Errorf("type %q: audience %q not in {room, actor, subject, channel, world}", name, a)
 		}
 	}
 
@@ -81,8 +94,8 @@ func TestAudienceCoversEveryType(t *testing.T) {
 			t.Errorf("audience table has entry for non-§2.4 type %q", name)
 		}
 	}
-	if len(audience) != 20 {
-		t.Errorf("audience table has %d entries, want 20", len(audience))
+	if len(audience) != 30 {
+		t.Errorf("audience table has %d entries, want 30", len(audience))
 	}
 }
 
@@ -100,8 +113,15 @@ func TestAudienceSpotChecks(t *testing.T) {
 		TypeItemAcquired:        AudienceActor,
 		TypeRoomEntered:         AudienceRoom,
 		TypeChatSpoken:          AudienceRoom,
+		TypePageSent:            AudienceSubject, // D9a
+		TypeChannelSpoken:       AudienceChannel, // D10b
+		TypeMailSent:            AudienceSubject, // D11a
 		TypeCombatDamage:        AudienceRoom,
 		TypeShopTransaction:     AudienceRoom,
+		TypeQuestAccepted:       AudienceActor, // Q3a §9.3
+		TypeQuestStepAdvanced:   AudienceActor,
+		TypeQuestCompleted:      AudienceActor,
+		TypeQuestAbandoned:      AudienceActor,
 	}
 	for name, w := range want {
 		got, ok := AudienceOf(name)

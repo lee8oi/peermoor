@@ -3,6 +3,7 @@ package content
 import (
 	"fmt"
 	"strings"
+	"unicode"
 )
 
 // ValidationError carries every §7.5 violation found in a world, one
@@ -19,7 +20,7 @@ func (e ValidationError) Error() string {
 	return strings.Join(lines, "\n")
 }
 
-// Validate checks w against the seven §7.5 rules and returns every
+// Validate checks w against the twelve §7.5 rules and returns every
 // error it finds, in rule order — never stopping at the first. It is
 // pure over *World: no I/O, so both Load and the builder command can
 // call it. An empty result means the world is valid; a world with any
@@ -29,13 +30,308 @@ func Validate(w *World) []error {
 		return []error{fmt.Errorf("world is nil")}
 	}
 	var errs []error
-	errs = append(errs, ruleGrammar(w)...)      // 1
-	errs = append(errs, ruleUniqueness(w)...)   // 2
-	errs = append(errs, ruleReferences(w)...)   // 3
-	errs = append(errs, ruleSymmetry(w)...)     // 4
-	errs = append(errs, ruleFlags(w)...)        // 5
-	errs = append(errs, ruleReachability(w)...) // 6
-	errs = append(errs, ruleNumbers(w)...)      // 7
+	errs = append(errs, ruleGrammar(w)...)       // 1
+	errs = append(errs, ruleUniqueness(w)...)    // 2
+	errs = append(errs, ruleReferences(w)...)    // 3
+	errs = append(errs, ruleSymmetry(w)...)      // 4
+	errs = append(errs, ruleFlags(w)...)         // 5
+	errs = append(errs, ruleReachability(w)...)  // 6
+	errs = append(errs, ruleNumbers(w)...)       // 7
+	errs = append(errs, ruleTexture(w)...)       // 8
+	errs = append(errs, ruleVoice(w)...)         // 9
+	errs = append(errs, ruleItemBehaviour(w)...) // 10
+	errs = append(errs, ruleDoor(w)...)          // 11
+	errs = append(errs, ruleQuests(w)...)        // 12
+	return errs
+}
+
+// ruleQuests: §7.5 rule 12 (Q3b) — a quests.json element: the giver
+// is a chartype id that exists; steps form a non-empty ordered array;
+// each step's kind is from the closed set goto|kill|acquire|talk and
+// its target validates against that kind (goto → room, kill/talk →
+// chartype, acquire → itemtype); count, when present, is an int ≥ 1
+// and rides only kill/acquire; reward, when present, carries marks ≥
+// 1. Id slug, id uniqueness and non-empty name are rules 1 and 2
+// (they cover every list); repeatable's bool type and unknown keys
+// are decode-time (§7.1 strict). A violation refuses the world like
+// any other rule.
+func ruleQuests(w *World) []error {
+	var errs []error
+	rooms := map[string]bool{}
+	for _, rm := range w.Rooms {
+		rooms[rm.ID] = true
+	}
+	chartypes := map[string]bool{}
+	for _, c := range w.Chartypes {
+		chartypes[c.ID] = true
+	}
+	items := map[string]bool{}
+	for _, it := range w.Itemtypes {
+		items[it.ID] = true
+	}
+	for _, q := range w.Quests {
+		if !chartypes[q.Giver] {
+			errs = append(errs, fmt.Errorf("quest %q: giver %q is not a chartype", q.ID, q.Giver))
+		}
+		if len(q.Steps) == 0 {
+			errs = append(errs, fmt.Errorf("quest %q: steps must be a non-empty array", q.ID))
+		}
+		for i, s := range q.Steps {
+			switch s.Kind {
+			case StepGoto:
+				if !rooms[s.Target] {
+					errs = append(errs, fmt.Errorf("quest %q: step %d: target %q is not a room", q.ID, i, s.Target))
+				}
+			case StepKill, StepTalk:
+				if !chartypes[s.Target] {
+					errs = append(errs, fmt.Errorf("quest %q: step %d: target %q is not a chartype", q.ID, i, s.Target))
+				}
+			case StepAcquire:
+				if !items[s.Target] {
+					errs = append(errs, fmt.Errorf("quest %q: step %d: target %q is not an itemtype", q.ID, i, s.Target))
+				}
+			default:
+				errs = append(errs, fmt.Errorf("quest %q: step %d: invalid kind %q", q.ID, i, s.Kind))
+				continue // the target/count checks need a known kind
+			}
+			if s.Count != nil {
+				if s.Kind == StepGoto || s.Kind == StepTalk {
+					errs = append(errs, fmt.Errorf("quest %q: step %d: count only on kill or acquire", q.ID, i))
+				}
+				if *s.Count < 1 {
+					errs = append(errs, fmt.Errorf("quest %q: step %d: count %d must be >= 1", q.ID, i, *s.Count))
+				}
+			}
+		}
+		if q.Reward != nil && q.Reward.Marks < 1 {
+			errs = append(errs, fmt.Errorf("quest %q: reward marks %d must be >= 1", q.ID, q.Reward.Marks))
+		}
+	}
+	return errs
+}
+
+// ruleDoor: §7.5 rule 11 (D7a) — an exit door, when present, has a
+// non-empty single-line name ≤ 480 bytes; a door exists only on an
+// announced exit; doors are symmetric: if one side of a link carries
+// a door the reverse exit must too (each side with its own name).
+func ruleDoor(w *World) []error {
+	var errs []error
+	byID := map[string]*Room{}
+	for i := range w.Rooms {
+		byID[w.Rooms[i].ID] = &w.Rooms[i]
+	}
+	itemtypes := map[string]bool{}
+	for _, it := range w.Itemtypes {
+		itemtypes[it.ID] = true
+	}
+	for i := range w.Rooms {
+		rm := &w.Rooms[i]
+		for _, x := range rm.Exits {
+			if x.Door == nil {
+				continue
+			}
+			if x.State != Announced {
+				errs = append(errs, fmt.Errorf("room %q: exit %q: door on a withheld exit", rm.ID, x.Direction))
+			}
+			if err := voiceText(fmt.Sprintf("room %q: exit %q door name", rm.ID, x.Direction), x.Door.Name); err != nil {
+				errs = append(errs, err)
+			}
+			// D7b: the key, when present, must name an existing
+			// itemtype (reference check).
+			if x.Door.Key != "" && !itemtypes[x.Door.Key] {
+				errs = append(errs, fmt.Errorf("room %q: exit %q: door key %q is not an itemtype", rm.ID, x.Direction, x.Door.Key))
+			}
+			back := opposite(x.Direction)
+			if back == "" {
+				continue // invalid direction — rule 1 reported it
+			}
+			target, ok := byID[x.Target]
+			if !ok {
+				continue // rule 3 reported it
+			}
+			if !hasDoorExit(target, back, rm.ID) {
+				errs = append(errs, fmt.Errorf(
+					"room %q: exit %q: reverse exit has no door (doors must be symmetric)",
+					rm.ID, x.Direction))
+				continue // no reverse door to compare a key against
+			}
+			// D7b: the key is symmetric — both sides carry the same
+			// key (one lock per link; a key on one side only or two
+			// different keys is an error).
+			if rev := doorAt(target, back, rm.ID); rev != nil && rev.Key != x.Door.Key {
+				errs = append(errs, fmt.Errorf(
+					"room %q: exit %q: reverse door key %q does not match %q (keys must be symmetric)",
+					rm.ID, x.Direction, rev.Key, x.Door.Key))
+			}
+		}
+	}
+	return errs
+}
+
+// hasDoorExit reports whether r carries the exit dir→target WITH a
+// door (the rule 11 symmetry probe).
+func hasDoorExit(r *Room, dir Direction, target string) bool {
+	for _, e := range r.Exits {
+		if e.Direction == dir && e.Target == target && e.Door != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// doorAt returns the door on r's exit dir→target, or nil (the rule 11
+// key-symmetry probe — same pairing as hasDoorExit).
+func doorAt(r *Room, dir Direction, target string) *Door {
+	for _, e := range r.Exits {
+		if e.Direction == dir && e.Target == target {
+			return e.Door
+		}
+	}
+	return nil
+}
+
+// ruleItemBehaviour: §7.5 rule 10 — behaviour, when present, is from
+// the closed set plain|consumable|container|charged; effect and
+// amount appear only on a consumable (which requires effect ∈
+// {hunger, thirst, hp} and amount ≥ 1); D6b adds capacity: only a
+// container may carry it, and a container must (≥ 1).
+func ruleItemBehaviour(w *World) []error {
+	var errs []error
+	for _, it := range w.Itemtypes {
+		switch it.Behaviour {
+		case "", "plain", "consumable", "container", "charged":
+		default:
+			errs = append(errs, fmt.Errorf("itemtype %q: invalid behaviour %q", it.ID, it.Behaviour))
+			continue // the rest of the checks need a known behaviour
+		}
+		if it.Behaviour == "container" {
+			if it.Capacity < 1 {
+				errs = append(errs, fmt.Errorf("itemtype %q: container needs capacity ≥ 1, got %d", it.ID, it.Capacity))
+			}
+		} else if it.Capacity != 0 {
+			errs = append(errs, fmt.Errorf("itemtype %q: capacity only on a container", it.ID))
+		}
+		if it.Behaviour == "charged" {
+			if it.Charges < 1 {
+				errs = append(errs, fmt.Errorf("itemtype %q: charged needs charges ≥ 1, got %d", it.ID, it.Charges))
+			}
+		} else if it.Charges != 0 {
+			errs = append(errs, fmt.Errorf("itemtype %q: charges only on a charged item", it.ID))
+		}
+		// effect/amount ride a consumable or a charged item (D6c
+		// reuses the D6a pair — no new effect names).
+		if it.Behaviour != "consumable" && it.Behaviour != "charged" {
+			if it.Effect != "" {
+				errs = append(errs, fmt.Errorf("itemtype %q: effect only on a consumable or charged", it.ID))
+			}
+			if it.Amount != 0 {
+				errs = append(errs, fmt.Errorf("itemtype %q: amount only on a consumable or charged", it.ID))
+			}
+			continue
+		}
+		switch it.Effect {
+		case "hunger", "thirst", "hp":
+		default:
+			errs = append(errs, fmt.Errorf("itemtype %q: %s needs effect hunger|thirst|hp, got %q", it.ID, it.Behaviour, it.Effect))
+		}
+		if it.Amount < 1 {
+			errs = append(errs, fmt.Errorf("itemtype %q: %s needs amount ≥ 1, got %d", it.ID, it.Behaviour, it.Amount))
+		}
+	}
+	return errs
+}
+
+// ruleVoice: NPC voice caps (§7.5 rule 9, D5 §4.15.3): ambient —
+// 100 ≤ every ≤ 14400, 1..8 non-empty single-line lines ≤ 480
+// bytes; dialogue — 1..16 entries, 1..8 keywords each (non-empty,
+// no whitespace, lower-case, unique across the chartype), response
+// non-empty single-line ≤ 480 bytes. Absent fields are silent and
+// valid; the shipped slice carries neither.
+func ruleVoice(w *World) []error {
+	var errs []error
+	for _, c := range w.Chartypes {
+		if a := c.Ambient; a != nil {
+			if a.Every < 100 || a.Every > 14400 {
+				errs = append(errs, fmt.Errorf("chartype %q: ambient every %d out of range 100..14400", c.ID, a.Every))
+			}
+			if len(a.Lines) < 1 || len(a.Lines) > 8 {
+				errs = append(errs, fmt.Errorf("chartype %q: ambient has %d lines, want 1..8", c.ID, len(a.Lines)))
+			}
+			for i, ln := range a.Lines {
+				if err := voiceText(fmt.Sprintf("chartype %q: ambient line %d", c.ID, i), ln); err != nil {
+					errs = append(errs, err)
+				}
+			}
+		}
+		if c.Dialogue != nil {
+			if len(c.Dialogue) < 1 || len(c.Dialogue) > 16 {
+				errs = append(errs, fmt.Errorf("chartype %q: dialogue has %d entries, want 1..16", c.ID, len(c.Dialogue)))
+			}
+			seen := map[string]bool{}
+			for i, d := range c.Dialogue {
+				if len(d.Keywords) < 1 || len(d.Keywords) > 8 {
+					errs = append(errs, fmt.Errorf("chartype %q: dialogue entry %d has %d keywords, want 1..8", c.ID, i, len(d.Keywords)))
+				}
+				for _, kw := range d.Keywords {
+					switch {
+					case kw == "":
+						errs = append(errs, fmt.Errorf("chartype %q: dialogue entry %d: empty keyword", c.ID, i))
+					case strings.IndexFunc(kw, unicode.IsSpace) >= 0:
+						errs = append(errs, fmt.Errorf("chartype %q: dialogue keyword %q has whitespace", c.ID, kw))
+					case kw != strings.ToLower(kw):
+						errs = append(errs, fmt.Errorf("chartype %q: dialogue keyword %q is not lower-case", c.ID, kw))
+					}
+					if seen[kw] {
+						errs = append(errs, fmt.Errorf("chartype %q: duplicate dialogue keyword %q", c.ID, kw))
+					}
+					seen[kw] = true
+				}
+				if err := voiceText(fmt.Sprintf("chartype %q: dialogue response %d", c.ID, i), d.Response); err != nil {
+					errs = append(errs, err)
+				}
+			}
+		}
+	}
+	return errs
+}
+
+// voiceText checks a D5 voice text field (§7.5 rule 9): non-empty,
+// single-line (no CR or LF), at most 480 bytes.
+func voiceText(what, s string) error {
+	switch {
+	case s == "":
+		return fmt.Errorf("%s: empty", what)
+	case strings.ContainsAny(s, "\r\n"):
+		return fmt.Errorf("%s: not a single line", what)
+	case len(s) > 480:
+		return fmt.Errorf("%s: %d bytes, want ≤480", what, len(s))
+	}
+	return nil
+}
+
+// ruleTexture: room `extra` keys are non-empty single words (no
+// whitespace) and never direction words; extra values are non-empty
+// (§7.5 rule 8, D4 §3.11). An exit `text`, when present, is
+// non-empty — that half is a schema contract: "" decodes
+// identically to an absent field under omitempty, so there is no
+// violating state for the validator to see.
+func ruleTexture(w *World) []error {
+	var errs []error
+	for _, rm := range w.Rooms {
+		for k, v := range rm.Extra {
+			switch {
+			case k == "":
+				errs = append(errs, fmt.Errorf("room %q: empty extra key", rm.ID))
+			case strings.IndexFunc(k, unicode.IsSpace) >= 0:
+				errs = append(errs, fmt.Errorf("room %q: extra key %q is not a single word", rm.ID, k))
+			case k == "north" || k == "south" || k == "east" || k == "west":
+				errs = append(errs, fmt.Errorf("room %q: extra key %q is a direction word", rm.ID, k))
+			}
+			if v == "" {
+				errs = append(errs, fmt.Errorf("room %q: extra %q has empty text", rm.ID, k))
+			}
+		}
+	}
 	return errs
 }
 
@@ -105,10 +401,26 @@ func ruleGrammar(w *World) []error {
 			errs = append(errs, fmt.Errorf("itemtype %q: empty description", it.ID))
 		}
 	}
+	for _, ch := range w.Channels {
+		if !ValidSlug(ch.ID) {
+			errs = append(errs, fmt.Errorf("channel %q: id is not a valid slug", ch.ID))
+		}
+		if ch.Name == "" {
+			errs = append(errs, fmt.Errorf("channel %q: empty name", ch.ID))
+		}
+	}
+	for _, q := range w.Quests {
+		if !ValidSlug(q.ID) {
+			errs = append(errs, fmt.Errorf("quest %q: id is not a valid slug", q.ID))
+		}
+		if q.Name == "" {
+			errs = append(errs, fmt.Errorf("quest %q: empty name", q.ID))
+		}
+	}
 	return errs
 }
 
-// ruleUniqueness: ids unique within each of the four lists (§7.5
+// ruleUniqueness: ids unique within each of the six lists (§7.5
 // rule 2).
 func ruleUniqueness(w *World) []error {
 	var errs []error
@@ -139,6 +451,20 @@ func ruleUniqueness(w *World) []error {
 			errs = append(errs, fmt.Errorf("duplicate itemtype id %q", it.ID))
 		}
 		seen[it.ID] = true
+	}
+	seen = map[string]bool{}
+	for _, ch := range w.Channels {
+		if seen[ch.ID] {
+			errs = append(errs, fmt.Errorf("duplicate channel id %q", ch.ID))
+		}
+		seen[ch.ID] = true
+	}
+	seen = map[string]bool{}
+	for _, q := range w.Quests {
+		if seen[q.ID] {
+			errs = append(errs, fmt.Errorf("duplicate quest id %q", q.ID))
+		}
+		seen[q.ID] = true
 	}
 	return errs
 }
@@ -303,12 +629,21 @@ func ruleReachability(w *World) []error {
 
 // ruleNumbers: non-negative value/xp/damage/respawn; hp >= 0, and
 // hp == 0 only when the chart is not aggressive and deals no damage
-// (§7.5 rule 7, §7.3 hp rule — the broker (chartype id factor)).
+// (§7.5 rule 7, §7.3 hp rule — the broker (chartype id factor));
+// itemtype price ≥ 1 and ≥ value when present (Q1b §7.4).
 func ruleNumbers(w *World) []error {
 	var errs []error
 	for _, it := range w.Itemtypes {
 		if it.Value < 0 {
 			errs = append(errs, fmt.Errorf("itemtype %q: value %d must be >= 0", it.ID, it.Value))
+		}
+		// Q1b §7.4 price rules: a present price is ≥ 1 and ≥ value
+		// (arbitrage guard). Plain-int optional — 0 reads as absent.
+		switch {
+		case it.Price < 0:
+			errs = append(errs, fmt.Errorf("itemtype %q: price %d must be >= 1", it.ID, it.Price))
+		case it.Price > 0 && it.Price < it.Value:
+			errs = append(errs, fmt.Errorf("itemtype %q: price %d must be >= value %d", it.ID, it.Price, it.Value))
 		}
 	}
 	for _, c := range w.Chartypes {

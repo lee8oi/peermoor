@@ -9,27 +9,51 @@ import (
 // slice table: guild order movement, talk, items, combat, self, trade,
 // social; names sorted inside each guild.
 const wantHelpListing = `movement:
+  close - close a door in the room
   go (n, s, e, w) - walk through an exit
-  look (l) - look around the room
+  lock - lock a keyed door
+  look (l) - look around the room, or at a keyword or exit
+  open - open a door in the room
+  pick - pick a lock — always refused
+  unlock - unlock a keyed door with its key
 talk:
   emote - perform an action
   notice - post a notice on the looking glass
   say - speak to the room
+  whisper - whisper to a character in the room
 items:
   drop - put an item on the ground
   get (take) - pick up an item
   inventory (i) - list what you carry
+  put - put <item> in <container>
+  use - consume a consumable in your pack
 combat:
   attack (kill) - fight a character in the room
   flee - leave a fight
 self:
+  abandon - abandon an accepted commission
+  attr - set, show or list your attributes
+  describe - set or show your description
   help (?) - list verbs, or one verb's usage
+  profile - show a character's profile sheet
   quit - end the session
+  roll - roll dice
+  sdesc - set or show your short description
   status (hp) - show your condition
+  time - show the world clock
 trade:
+  buy - buy an item from the broker
   list - see what the broker buys
   sell - sell an item to the broker
 social:
+  away - set or clear your away message
+  block - stop taking pages
+  channel - join, leave, or list channels
+  ignore - ignore a character's speech
+  mail - list, read, or send player mail
+  page - page a character anywhere
+  unblock - start taking pages again
+  unignore - stop ignoring a character
   who - list attached characters`
 
 func TestHelpListsAllGrouped(t *testing.T) {
@@ -41,15 +65,15 @@ func TestHelpListsAllGrouped(t *testing.T) {
 		t.Errorf("listing mismatch:\ngot:\n%s\nwant:\n%s", out, wantHelpListing)
 	}
 
-	// All 16 verbs appear exactly once as a listed entry.
+	// All 40 verbs appear exactly once as a listed entry.
 	listed := 0
 	for _, line := range strings.Split(out, "\n") {
 		if strings.HasPrefix(line, "  ") {
 			listed++
 		}
 	}
-	if listed != 16 {
-		t.Errorf("listed %d verbs, want 16", listed)
+	if listed != 40 {
+		t.Errorf("listed %d verbs, want 40", listed)
 	}
 }
 
@@ -89,9 +113,18 @@ func TestHelpSingleVerb(t *testing.T) {
 		{"go", "walk through an exit\nusage: go <direction>"},
 		{"n", "walk through an exit\nusage: go <direction>"},  // alias resolves
 		{"GO", "walk through an exit\nusage: go <direction>"}, // case-insensitive
-		{"look", "look around the room\nusage: look"},
-		{"l", "look around the room\nusage: look"},
+		{"look", "look around the room, or at a keyword or exit\nusage: look <word>"},
+		{"time", "show the world clock\nusage: time"},
+		{"use", "consume a consumable in your pack\nusage: use <item>"},
+		{"put", "put <item> in <container>\nusage: put <text>"},
+		{"open", "open a door in the room\nusage: open <word>"},
+		{"close", "close a door in the room\nusage: close <word>"},
+		{"lock", "lock a keyed door\nusage: lock <word>"},
+		{"unlock", "unlock a keyed door with its key\nusage: unlock <word>"},
+		{"pick", "pick a lock — always refused\nusage: pick <word>"},
+		{"l", "look around the room, or at a keyword or exit\nusage: look <word>"},
 		{"say", "speak to the room\nusage: say <text>"},
+		{"buy", "buy an item from the broker\nusage: buy <text>"},
 		{"get", "pick up an item\nusage: get <item>"},
 		{"take", "pick up an item\nusage: get <item>"},
 		{"attack", "fight a character in the room\nusage: attack <target>"},
@@ -99,6 +132,16 @@ func TestHelpSingleVerb(t *testing.T) {
 		{"?", "list verbs, or one verb's usage\nusage: help <word>"},
 		{"status", "show your condition\nusage: status"},
 		{"quit", "end the session\nusage: quit"},
+		{"roll", "roll dice\nusage: roll <word>"},
+		{"away", "set or clear your away message\nusage: away <text>"},
+		{"channel", "join, leave, or list channels\nusage: channel <text>"},
+		{"mail", "list, read, or send player mail\nusage: mail <text>"},
+		{"sdesc", "set or show your short description\nusage: sdesc <text>"},
+		{"ignore", "ignore a character's speech\nusage: ignore <word>"},
+		{"unignore", "stop ignoring a character\nusage: unignore <word>"},
+		{"describe", "set or show your description\nusage: describe <text>"},
+		{"attr", "set, show or list your attributes\nusage: attr <text>"},
+		{"profile", "show a character's profile sheet\nusage: profile <word>"},
 	}
 	for _, tc := range cases {
 		out, ok := Default.Help(tc.topic)

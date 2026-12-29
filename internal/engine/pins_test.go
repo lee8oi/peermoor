@@ -10,7 +10,9 @@ import (
 	"testing"
 
 	"github.com/lee8oi/peermoor/internal/content"
+	"github.com/lee8oi/peermoor/internal/render"
 	"github.com/lee8oi/peermoor/internal/store"
+	"github.com/lee8oi/peermoor/internal/verbs"
 )
 
 // The five handler refusal texts and the empty list line, exactly as
@@ -172,5 +174,56 @@ func TestSection413RenderViewNameOrderExcludesDead(t *testing.T) {
 		if got[i].Name != want[i] {
 			t.Errorf("character[%d] = %q, want %q", i, got[i].Name, want[i])
 		}
+	}
+}
+
+// Q3b §5.6 buy pins: the four `buy` refusals word-for-word (the
+// absence pin is §4.13's, reused here) and the success rows as
+// rendered for the actor and the room — both shop.transaction views
+// plus the item.acquired actor view.
+func TestQ3bBuyRefusalsAndSuccessLines(t *testing.T) {
+	pins := []struct{ got, want string }{
+		{refusalBrokerAbsent, "The broker is not here."},
+		{verbs.RefusalAmbiguousFmt, "Which one: %s?"},
+		{refusalNotOffered, "The broker doesn't sell that."},
+		{refusalNoMarks, "You don't have that many marks."},
+	}
+	for _, p := range pins {
+		if p.got != p.want {
+			t.Errorf("text = %q, want %q", p.got, p.want)
+		}
+	}
+
+	// Success rows through the full verb path (value 5, no price
+	// authored in the fixture).
+	e := newTestEngine(65)
+	sink := NewSink(8)
+	e.Subscribe("ch_aaa", sink)
+	defer func() {
+		e.Unsubscribe(sink)
+		sink.Close()
+	}()
+
+	runLine(t, e, sink, "buy brass")
+	ev1 := firstEvent(t, sink) // shop.transaction
+	ev2 := firstEvent(t, sink) // item.acquired
+	snap := RenderView(e.Published())
+	actor := render.Observer{ID: "ch_aaa", Name: "alice"}
+	other := render.Observer{ID: "ch_vic", Name: "victim"}
+
+	if got := render.Lines(ev1, actor, snap); len(got) != 1 ||
+		got[0] != "You buy a brass token for 5 marks." {
+		t.Errorf("transaction actor view = %q", got)
+	}
+	if got := render.Lines(ev1, other, snap); len(got) != 1 ||
+		got[0] != "alice buys a brass token from the broker." {
+		t.Errorf("transaction room view = %q", got)
+	}
+	if got := render.Lines(ev2, actor, snap); len(got) != 1 ||
+		got[0] != "You buy a brass token." {
+		t.Errorf("acquired actor view = %q", got)
+	}
+	if got := render.Lines(ev2, other, snap); got != nil {
+		t.Errorf("acquired room view = %q, want nothing (actor only)", got)
 	}
 }

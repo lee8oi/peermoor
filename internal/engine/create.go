@@ -108,6 +108,7 @@ func (e *Engine) createNow(account, name string, guest bool) createReply {
 	e.st.Characters[id] = &store.Character{
 		ID: id, Name: name, Room: "exchange",
 		HP: 30, MaxHP: 30, Level: 1,
+		Hunger: 100, Thirst: 100, // D6a §4.15.4 defaults
 	}
 	if _, err := e.st.BindCharacter(account, id); err != nil {
 		// The account does not exist (never happens in the slice:
@@ -140,6 +141,7 @@ func (e *Engine) createGuestChar() (string, string) {
 	e.st.Characters[id] = &store.Character{
 		ID: id, Name: name, Room: "exchange",
 		HP: 30, MaxHP: 30, Level: 1,
+		Hunger: 100, Thirst: 100, // D6a §4.15.4 defaults
 		Guest: true,
 	}
 	return id, name

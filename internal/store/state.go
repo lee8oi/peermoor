@@ -51,6 +51,15 @@ type State struct {
 	Characters map[string]*Character `json:"characters"`
 	Items      []Item                `json:"items"`
 	Notices    []Notice              `json:"notices"`
+	// Mail is the D11a §4.2 mailbox: every player message in append
+	// order (oldest first). Absent key decodes as empty; omitempty
+	// keeps the v1 file shape unchanged when no mail exists.
+	// Additive, v1 unchanged.
+	Mail []MailMessage `json:"mail,omitempty"`
+	// Doors is the D7a §4.15.7 door state: doorKey → "open" |
+	// "closed"; an absent key — and an absent map — mean closed.
+	// Additive, v1: an old state file decodes with nil = all closed.
+	Doors map[string]string `json:"doors,omitempty"`
 }
 
 // Account holds one account's password hash, its character binding
@@ -151,6 +160,50 @@ type Character struct {
 	Marks     int    `json:"marks"`
 	Dead      bool   `json:"dead"`
 	RespawnAt uint64 `json:"respawn_at"` // tick number (§4.7)
+	// Away is the D2 §3.9 away message: optional, absent/empty =
+	// not away. omitempty keeps the v1 file shape unchanged for
+	// characters without one (§4.2).
+	Away string `json:"away,omitempty"`
+	// Description is the D3 §3.10 one-line character description:
+	// optional, absent/empty = none. RP data only — no mechanic
+	// reads it.
+	Description string `json:"description,omitempty"`
+	// Sdesc is the D12 §3.12 short description: optional, one line,
+	// ≤ 80 bytes (cap enforced by the sdesc verb), absent/empty =
+	// none. RP presentation only — read by the §5.5 listed form and
+	// §3.3 target recognition; no other mechanic reads it (§4.2).
+	Sdesc string `json:"sdesc,omitempty"`
+	// Attributes is the D3 §3.10 attribute bag: optional, absent/
+	// empty = none; key slug, value one line (§4.2 caps live in
+	// the handler, not here).
+	Attributes map[string]string `json:"attributes,omitempty"`
+	// Hunger and Thirst are the D6a §4.15.4 counters: 0–100,
+	// absent = 100. omitempty never writes 0 — a saved empty
+	// counter reloads as absent and boots as 100 (the engine's
+	// New applies the default); live 0s only arise from the clock.
+	Hunger int `json:"hunger,omitempty"`
+	Thirst int `json:"thirst,omitempty"`
+	// LastPaged is the D9a char id of the character this one last
+	// successfully paged; absent/empty = none (§4.2).
+	LastPaged string `json:"last_paged,omitempty"`
+	// PageBlocked is the D9b flag: true = refuses incoming pages;
+	// absent/false = accepts pages (the default) (§4.2).
+	PageBlocked bool `json:"page_blocked,omitempty"`
+	// Channels is the D10a channel membership: channel id (slug,
+	// content/channels.json) → per-membership title, empty = no
+	// title. Absent/empty = in no channels. The title value is
+	// reserved for D10b's speak render — D10a has no setter. Keys
+	// are engine-joined; a stale key after content shrink is inert
+	// (§4.2). Additive, v1 unchanged; an old state file decodes
+	// with no memberships.
+	Channels map[string]string `json:"channels,omitempty"`
+	// Quests is the Q2b §4.2 quest state: quest id (content/
+	// quests.json) → per-quest record. Absent map = no quest state;
+	// NPCs never accept and carry no key. Abandon removes the key; a
+	// repeatable re-accept rewrites the entry to accepted with
+	// step/progress reset. Additive, v1 unchanged; an old state file
+	// decodes with no quests (§9.2).
+	Quests map[string]*QuestState `json:"quests,omitempty"`
 	// Guest marks an ephemeral guest character (§4.12.4): runtime
 	// only. json:"-" keeps the flag out of state.json — the §4.2
 	// record shape stays exactly as documented — and Save omits whole
@@ -158,13 +211,40 @@ type Character struct {
 	Guest bool `json:"-"`
 }
 
+// QuestState is one character's per-quest record (§4.2, Q2b §9.2):
+// status is QuestAccepted or QuestCompleted — the only two persisted
+// statuses; availability is derived, never stored. Step is the current
+// live step index and Progress the kills tallied toward the current
+// kill step; both appear on accepted records only, absent = 0
+// (omitempty: step 0 and progress 0 are never written), and a
+// completed record carries status alone. There is no fail status:
+// quests complete or are abandoned, never fail (owner 2026-12-28).
+type QuestState struct {
+	Status   string `json:"status"`             // QuestAccepted | QuestCompleted
+	Step     int    `json:"step,omitempty"`     // current live step index; absent = 0
+	Progress int    `json:"progress,omitempty"` // kills toward the current kill step; absent = 0
+}
+
+// The two persisted quest statuses (§4.2). Anything else in a state
+// file fails closed at Load (validateState).
+const (
+	QuestAccepted  = "accepted"
+	QuestCompleted = "completed"
+)
+
 // Item is one item instance: held (Holder set) or on the ground
 // (Room set) (§4.2).
 type Item struct {
 	ID       string `json:"id"`
 	Itemtype string `json:"itemtype"` // content slug
-	Holder   string `json:"holder"`   // character id; "" if on the ground
+	Holder   string `json:"holder"`   // character id, item id (in a container); "" if on the ground
 	Room     string `json:"room"`     // room slug; "" if held
+	// Charges is the D6c §4.15.6 remaining uses of a charged item
+	// instance. 0/absent = "not yet initialised": an omitempty int
+	// cannot distinguish 0 from absent, and a spent item is removed
+	// rather than stored at 0, so the read falls back to the
+	// itemtype's charges. Ignored on any other item.
+	Charges int `json:"charges,omitempty"`
 }
 
 // Notice is a looking-glass entry (§4.2, §7.7): state, never content.
@@ -173,6 +253,42 @@ type Notice struct {
 	At     time.Time `json:"at"`
 	Author string    `json:"author"`
 	Text   string    `json:"text"`
+}
+
+// MailMessage is one mailbox record (§4.2 D11a): id m_<16 hex>,
+// from/to are character ids, subject non-empty ≤ 80 bytes, text
+// single-line non-empty ≤ 480 bytes (no CR/LF), at RFC 3339, read
+// false = unread (set by `mail read`). The caps live in the handler
+// (§4.2), not here.
+type MailMessage struct {
+	ID      string    `json:"id"`
+	From    string    `json:"from"`
+	To      string    `json:"to"`
+	Subject string    `json:"subject"`
+	Text    string    `json:"text"`
+	At      time.Time `json:"at"`
+	Read    bool      `json:"read"`
+}
+
+// MailCap is the §4.2 per-recipient mailbox cap: at most MailCap
+// messages with the same `to` (D11a send refuses at the cap).
+const MailCap = 50
+
+// MailAtCap reports whether to's mailbox already holds MailCap
+// messages (D11a: "Their mailbox is full."). Mail is a world field
+// (§4.5): the handler runs on the tick goroutine, like every other
+// Mail consumer.
+func (st *State) MailAtCap(to string) bool {
+	n := 0
+	for _, m := range st.Mail {
+		if m.To == to {
+			n++
+			if n >= MailCap {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // freshState is the empty world a first boot starts from (§4.3:
@@ -257,6 +373,7 @@ func validateState(st *State, world *content.World) error {
 	rooms := map[string]bool{}
 	chartypes := map[string]bool{}
 	itemtypes := map[string]bool{}
+	questIDs := map[string]bool{}
 	for _, r := range world.Rooms {
 		rooms[r.ID] = true
 	}
@@ -265,6 +382,9 @@ func validateState(st *State, world *content.World) error {
 	}
 	for _, it := range world.Itemtypes {
 		itemtypes[it.ID] = true
+	}
+	for _, q := range world.Quests {
+		questIDs[q.ID] = true
 	}
 
 	charIDs := make([]string, 0, len(st.Characters))
@@ -285,6 +405,33 @@ func validateState(st *State, world *content.World) error {
 		// of a chartype); charts must name one that exists.
 		if c.Chartype != "" && !chartypes[c.Chartype] {
 			problems = append(problems, fmt.Sprintf("character %q: chartype %q does not exist", id, c.Chartype))
+		}
+		// Q2b §4.2 quest keys fail closed like every other content
+		// reference (§4.3): a quest id must exist in content, the
+		// status must be one of the two persisted values, and
+		// step/progress may never be negative. Deterministic order:
+		// quest keys sorted.
+		qids := make([]string, 0, len(c.Quests))
+		for qid := range c.Quests {
+			qids = append(qids, qid)
+		}
+		sort.Strings(qids)
+		for _, qid := range qids {
+			qs := c.Quests[qid]
+			if qs == nil {
+				problems = append(problems, fmt.Sprintf("character %q: quest %q: missing record", id, qid))
+				continue
+			}
+			if !questIDs[qid] {
+				problems = append(problems, fmt.Sprintf("character %q: quest %q does not exist", id, qid))
+			}
+			if qs.Status != QuestAccepted && qs.Status != QuestCompleted {
+				problems = append(problems, fmt.Sprintf("character %q: quest %q: invalid status %q", id, qid, qs.Status))
+			}
+			if qs.Step < 0 || qs.Progress < 0 {
+				problems = append(problems, fmt.Sprintf("character %q: quest %q: negative step/progress %d/%d",
+					id, qid, qs.Step, qs.Progress))
+			}
 		}
 	}
 

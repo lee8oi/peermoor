@@ -11,19 +11,21 @@ import (
 )
 
 // World is the loaded authored vocabulary of one slice: realms, rooms,
-// chartype and itemtype templates. Instances (characters, items) are
-// state-layer and never load here.
+// chartype and itemtype templates, channels, and quests. Instances
+// (characters, items) are state-layer and never load here.
 //
 // The file layout is fixed by §7.1: one JSON array per noun, these
-// four file names, no wrapper object, no comments.
+// six file names, no wrapper object, no comments.
 type World struct {
 	Realms    []Realm
 	Rooms     []Room
 	Chartypes []Chartype
 	Itemtypes []Itemtype
+	Channels  []Channel
+	Quests    []Quest
 }
 
-// Load decodes the four content files in dir into a World (§7.1):
+// Load decodes the six content files in dir into a World (§7.1):
 // unknown keys are an error (a typo must not silently vanish), each
 // file must hold exactly one JSON document (no trailing data), and an
 // omitted exit state decodes as announced (§7.2 default, normalised
@@ -41,6 +43,8 @@ func Load(dir string) (*World, error) {
 		{"rooms.json", &w.Rooms},
 		{"chartypes.json", &w.Chartypes},
 		{"itemtypes.json", &w.Itemtypes},
+		{"channels.json", &w.Channels},
+		{"quests.json", &w.Quests},
 	}
 	for _, s := range steps {
 		path := filepath.Join(dir, s.file)

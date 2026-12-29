@@ -135,6 +135,81 @@ func TestSeesActorAudience(t *testing.T) {
 	}
 }
 
+// D9a: audience subject reaches only the subject's session — never
+// the actor's and never a room-mate's.
+func TestSeesSubjectAudience(t *testing.T) {
+	page := Event{
+		Type:    TypePageSent,
+		Actor:   Ref{Kind: KindCharacter, ID: "c-1", Name: "alice"},
+		Subject: Ref{Kind: KindCharacter, ID: "c-2", Name: "bob"},
+		Room:    "exchange",
+	}
+	subject := Observer{ID: "c-2", Room: "gate"} // different room
+	actor := Observer{ID: "c-1", Room: "exchange"}
+	other := Observer{ID: "c-3", Room: "exchange"}
+	bare := Observer{}
+
+	if !Sees(page, subject) {
+		t.Error("subject must see page.sent")
+	}
+	if Sees(page, actor) {
+		t.Error("page.sent is subject-only — actor must not see it")
+	}
+	if Sees(page, other) {
+		t.Error("page.sent is not room audience")
+	}
+	if Sees(page, bare) {
+		t.Error("bare session must not see subject-only events")
+	}
+}
+
+// D10b: audience channel reaches only sessions subscribed to data
+// `channel` — membership, not room. The actor is included exactly
+// when subscribed (an Observer built without the channel set — the
+// engine-push landmine — delivers nothing, not even the self view).
+func TestSeesChannelAudience(t *testing.T) {
+	spoken := Event{
+		Type:  TypeChannelSpoken,
+		Actor: Ref{Kind: KindCharacter, ID: "c-1", Name: "alice"},
+		Room:  "exchange",
+		Data:  map[string]any{"channel": "ooc", "text": "hi"},
+	}
+	member := Observer{ID: "c-1", Room: "exchange", Channels: map[string]string{"ooc": ""}}
+	// A second member in a different room still sees it.
+	otherMember := Observer{ID: "c-2", Room: "gate", Channels: map[string]string{"ooc": "AFK"}}
+	// Subscribed to another channel only.
+	nonMember := Observer{ID: "c-3", Room: "exchange", Channels: map[string]string{"tech": ""}}
+	noChannels := Observer{ID: "c-4", Room: "exchange"}
+	bare := Observer{}
+
+	if !Sees(spoken, member) {
+		t.Error("member must see channel.spoken (actor self view)")
+	}
+	if !Sees(spoken, otherMember) {
+		t.Error("a member in another room must see channel.spoken")
+	}
+	if Sees(spoken, nonMember) {
+		t.Error("a non-subscriber must not see channel.spoken")
+	}
+	if Sees(spoken, noChannels) {
+		t.Error("a session with no channels must not see channel.spoken")
+	}
+	if Sees(spoken, bare) {
+		t.Error("bare session must not see channel.spoken")
+	}
+	// The channel key decides: an unknown/absent data.channel
+	// delivers to nobody, whatever the observer carries.
+	noKey := Event{Type: TypeChannelSpoken, Actor: spoken.Actor}
+	if Sees(noKey, member) {
+		t.Error("channel.spoken without a data.channel must not be delivered")
+	}
+	// Room is irrelevant: a member standing elsewhere still sees it.
+	away := Observer{ID: "c-2", Room: "spur", Channels: map[string]string{"ooc": ""}}
+	if !Sees(spoken, away) {
+		t.Error("channel audience must ignore the room")
+	}
+}
+
 func TestSeesWorldAudience(t *testing.T) {
 	notice := Event{Type: TypeNoticePosted, Room: "exchange"}
 	link := Event{Type: TypeLinkWithdrawn, Room: "gate"}
