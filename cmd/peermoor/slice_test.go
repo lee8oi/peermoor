@@ -9,9 +9,12 @@ package main
 // accepted off the traceroute's dialogue keyword, its goto/kill/
 // acquire steps walked to completion and the 20-mark reward, then
 // the traceroute patrol arrival, the leak's flapper ambush, the
-// prefix drop and sale) — then the colo east of the Cut (the cage
-// hand's patrol, the rack's crawler ambush, the jumper drop and
-// sale) — then SIGTERM and check state.json is consistent. A refusal
+// prefix drop and sale) — then the colo east of the Cut (the
+// clear-the-rack commission accepted off the cage hand's dialogue
+// keyword and walked goto → kill → acquire to its 20-mark reward on
+// the colo legs, the cage hand's patrol, the rack's crawler ambush,
+// the jumper drop and sale) — then SIGTERM and check state.json is
+// consistent. A refusal
 // fails the run unless the design intends it (the safe-room attack
 // refusal).
 
@@ -143,14 +146,15 @@ func findSliceChar(st *store.State, name string) *store.Character {
 
 // assertSliceState reloads state.json through the store loader (§4.3
 // fail-closed — a torn or inconsistent file refuses here) and checks
-// the script's residue: the killer home with XP 59 / level 3 / 43
+// the script's residue: the killer home with XP 59 / level 3 / 63
 // marks (the slice's 20, area 5's traceroute 5 + flapper 16, area
 // 6's crawler 18 — the XP pins every kill; 59 stops one short of the
 // level-4 threshold at 60; marks carry the three sales — brass 5,
-// prefix 8, jumper 10 — plus trace-the-route's 20). The run
+// prefix 8, jumper 10 — plus trace-the-route's 20 and
+// clear-the-rack's 20). The run
 // outlives every killed chart's 60 s respawn except the last, so
 // only the crawler — fallen seconds ago — is checked dead; all
-// three drops are gone, the quest sits completed, one notice
+// three drops are gone, both quests sit completed, one notice
 // remains, and the 033 journal sits beside the file.
 func assertSliceState(t *testing.T, dataDir, charName, noticeText string) {
 	t.Helper()
@@ -183,11 +187,14 @@ func assertSliceState(t *testing.T, dataDir, charName, noticeText string) {
 	if killer.HP <= 0 || killer.HP > killer.MaxHP {
 		t.Errorf("HP = %d/%d, want a live character inside its max", killer.HP, killer.MaxHP)
 	}
-	if killer.Marks != 43 {
-		t.Errorf("marks = %d, want 43 (brass tag 5 + prefix 8 + jumper 10 + trace-the-route 20)", killer.Marks)
+	if killer.Marks != 63 {
+		t.Errorf("marks = %d, want 63 (brass tag 5 + prefix 8 + jumper 10 + trace-the-route 20 + clear-the-rack 20)", killer.Marks)
 	}
 	if qs := killer.Quests["trace-the-route"]; qs == nil || qs.Status != store.QuestCompleted {
-		t.Errorf("quest trace-the-route = %+v, want completed (its 20 marks are inside the 43)", qs)
+		t.Errorf("quest trace-the-route = %+v, want completed (its 20 marks are inside the 63)", qs)
+	}
+	if qs := killer.Quests["clear-the-rack"]; qs == nil || qs.Status != store.QuestCompleted {
+		t.Errorf("quest clear-the-rack = %+v, want completed (its 20 marks are inside the 63)", qs)
 	}
 	if killer.Dead || killer.Guest {
 		t.Errorf("dead=%v guest=%v, want a live player", killer.Dead, killer.Guest)
@@ -743,11 +750,15 @@ func sliceArea5WS(t *testing.T, wc *sliceWS) {
 // walkToRack walks exchange → gate → Trunk → Local Loop → Cut →
 // Patch Panel → Cage Row → Cold Aisle → Rack, pinning each §5.5
 // arrival block. On the first pass (confirmPatrol) it pins the cage
-// hand's patrol: wait for its northbound step out of the Cage Row —
-// the schedule's cage-row → cold-aisle leg, guaranteed within one
-// 20 s cycle whether the hand starts in either room — then pin it
-// present in the Cold Aisle block (the arrival lands well inside its
-// 10 s dwell). The Rack arrival ends with the crawler's ambush waits
+// hand's patrol and runs the D5 accept (§9.2): a fresh northbound
+// arrival pins the hand's full 10 s Cage Row dwell for the keyword
+// say — say → reply → accept in one tick, before the walk's
+// cold-aisle arrival so the goto step registers on entry — then the
+// schedule's cage-row → cold-aisle leg (guaranteed within one 20 s
+// cycle whether the hand starts in either room), the goto advance
+// ahead of the Cold Aisle block, and the hand pinned present in that
+// block (the arrival lands well inside its dwell). The Rack arrival
+// ends with the crawler's ambush waits
 // (§4.15.1): You-go → combat.started → block, events pushing ahead
 // of the §5.5 block. Retry walks (confirmPatrol false) skip the
 // patrol pins; the ambush pins run every time.
@@ -766,10 +777,24 @@ func (tc *sliceText) walkToRack(t *testing.T, confirmPatrol bool) {
 		tc.wait(t, step.block, 10*time.Second)
 	}
 	if confirmPatrol {
+		// D5 accept: a fresh arrival pins the dwell — the hand
+		// cannot step for 10 s, so the say's reply and accept
+		// land safely before the next patrol step.
+		tc.wait(t, "a cage hand arrives.", 30*time.Second)
+		tc.send(t, "say commission")
+		tc.wait(t, `You say, "commission"`, 10*time.Second)
+		tc.wait(t, `a cage hand says, "Walk the cold aisle to the rack, break the crawler, and bring back a jumper. That is the commission."`, 10*time.Second)
+		tc.wait(t, "You accept the commission: Clear the Rack.", 10*time.Second)
 		tc.wait(t, "a cage hand leaves north.", 30*time.Second)
 	}
 	tc.send(t, "go north")
 	tc.wait(t, "You go north.", 10*time.Second)
+	if confirmPatrol {
+		// The goto step advances in the go's own event batch,
+		// after the You-go line and ahead of the §5.5 block
+		// (079's emission order).
+		tc.wait(t, "You advance Clear the Rack to step 2.", 10*time.Second)
+	}
 	tc.wait(t, "\r\n\r\nThe Cold Aisle", 10*time.Second)
 	if confirmPatrol {
 		tc.wait(t, "Also here: a cage hand.", 10*time.Second)
@@ -796,10 +821,23 @@ func (wc *sliceWS) walkToRack(t *testing.T, confirmPatrol bool) {
 		wc.waitLine(t, step.block, 10*time.Second)
 	}
 	if confirmPatrol {
+		// D5 accept twin: fresh arrival pins the dwell; say →
+		// reply → accept in one tick, before the cold-aisle
+		// arrival so the goto step registers on entry.
+		wc.waitLine(t, "a cage hand arrives.", 30*time.Second)
+		wc.sendInput(t, "say commission")
+		wc.waitLine(t, `You say, "commission"`, 10*time.Second)
+		wc.waitLine(t, `a cage hand says, "Walk the cold aisle to the rack, break the crawler, and bring back a jumper. That is the commission."`, 10*time.Second)
+		wc.waitLine(t, "You accept the commission: Clear the Rack.", 10*time.Second)
 		wc.waitLine(t, "a cage hand leaves north.", 30*time.Second)
 	}
 	wc.sendInput(t, "go north")
 	wc.waitLine(t, "You go north.", 10*time.Second)
+	if confirmPatrol {
+		// The goto step advances ahead of the §5.5 block (079's
+		// emission order).
+		wc.waitLine(t, "You advance Clear the Rack to step 2.", 10*time.Second)
+	}
 	wc.waitLine(t, "\n\nThe Cold Aisle", 10*time.Second)
 	if confirmPatrol {
 		wc.waitLine(t, "Also here: a cage hand.", 10*time.Second)
@@ -811,14 +849,18 @@ func (wc *sliceWS) walkToRack(t *testing.T, confirmPatrol bool) {
 }
 
 // sliceArea6Text is the text leg through area 6 (§1.9): the colo
-// east of the Cut, the cage hand's patrol, the rack's ambush and the
-// jumper home to the broker.
+// east of the Cut, the clear-the-rack commission (D5): accepted off
+// the cage hand's dialogue keyword at the Cage Row dwell, its
+// goto/kill/acquire steps walked on the colo legs to the completed
+// state and the 20-mark reward (§9.2) — then the cage hand's
+// patrol, the rack's ambush and the jumper home to the broker.
 //
 // The crawler out-damages whatever HP the walk arrives with (no regen
 // between fights), so — like the flapper — a lost engagement costs
 // only the 60 s respawn: full HP on return, the crawler keeps every
 // point of damage, and the bounded loop converges. 59 XP stops one
-// short of level 4, so no level-up fires here.
+// short of level 4, so no level-up fires here. The quest's kill step
+// rides this walk's one crawler kill — never a second one.
 func sliceArea6Text(t *testing.T, tc *sliceText) {
 	tc.walkToRack(t, true)
 
@@ -837,8 +879,20 @@ func sliceArea6Text(t *testing.T, tc *sliceText) {
 	}
 	tc.wait(t, "You gain 18 XP. (total 59)", 10*time.Second)
 	tc.wait(t, "You drop a jumper.", 10*time.Second)
+	// The kill step's advance rides the killing-blow round after
+	// the drop (§4.14.1–2 emission order), never on a lost retry.
+	tc.wait(t, "You advance Clear the Rack to step 3.", 10*time.Second)
+
+	// marks before/after the reward: nothing has paid out since
+	// the prefix sale (33); the get mutates the pack, the acquire
+	// step fires live and pays 20 on the completing transition.
+	tc.send(t, "status")
+	tc.wait(t, "XP 59/60 — 33 marks", 10*time.Second)
 	tc.send(t, "get jumper")
 	tc.wait(t, "You pick up a jumper.", 10*time.Second)
+	tc.wait(t, "You complete Clear the Rack. (+20 marks)", 10*time.Second)
+	tc.send(t, "status")
+	tc.wait(t, "XP 59/60 — 53 marks", 10*time.Second)
 
 	// rack → Cold Aisle → Cage Row → Patch Panel → Cut → Local Loop →
 	// Trunk → gate → exchange; the jumper sells for 10.
@@ -863,6 +917,7 @@ func sliceArea6Text(t *testing.T, tc *sliceText) {
 	tc.wait(t, "The broker buys: a brass tag (5 marks), a prefix (8 marks), a jumper (10 marks).", 10*time.Second)
 	tc.send(t, "status")
 	tc.wait(t, "XP 59/60", 10*time.Second)
+	tc.wait(t, "— 63 marks", 10*time.Second) // 5 + 8 + 10 + both 20s
 }
 
 // sliceArea6WS is the WebSocket twin of sliceArea6Text.
@@ -884,8 +939,19 @@ func sliceArea6WS(t *testing.T, wc *sliceWS) {
 	}
 	wc.waitLine(t, "You gain 18 XP. (total 59)", 10*time.Second)
 	wc.waitLine(t, "You drop a jumper.", 10*time.Second)
+	// The kill step's advance rides the killing-blow round after
+	// the drop (§4.14.1–2 emission order), never on a lost retry.
+	wc.waitLine(t, "You advance Clear the Rack to step 3.", 10*time.Second)
+
+	// marks before/after the reward (text twin): 33 → 53 on the
+	// acquire fire, 63 once the jumper sells.
+	wc.sendInput(t, "status")
+	wc.waitLine(t, "XP 59/60 — 33 marks", 10*time.Second)
 	wc.sendInput(t, "get jumper")
 	wc.waitLine(t, "You pick up a jumper.", 10*time.Second)
+	wc.waitLine(t, "You complete Clear the Rack. (+20 marks)", 10*time.Second)
+	wc.sendInput(t, "status")
+	wc.waitLine(t, "XP 59/60 — 53 marks", 10*time.Second)
 
 	for _, step := range []struct{ dir, block string }{
 		{"south", "\n\nThe Cold Aisle"},
@@ -908,6 +974,7 @@ func sliceArea6WS(t *testing.T, wc *sliceWS) {
 	wc.waitLine(t, "The broker buys: a brass tag (5 marks), a prefix (8 marks), a jumper (10 marks).", 10*time.Second)
 	wc.sendInput(t, "status")
 	wc.waitLine(t, "XP 59/60", 10*time.Second)
+	wc.waitLine(t, "— 63 marks", 10*time.Second) // 5 + 8 + 10 + both 20s
 }
 
 // --- slice walk helpers ------------------------------------------------------

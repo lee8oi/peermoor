@@ -689,38 +689,68 @@ func TestValidateChannelPins(t *testing.T) {
 	}
 }
 
-// A5.8 owner pick ("adopt as listed", output section 2026-12-29):
-// the shipped slice carries exactly the adopted exercise-quests row
-// (A5.9 wrote it per the A5.8 spec) — not an empty quests.json. The
+// A5.8 owner pick ("adopt as listed", output section 2026-12-29) +
+// A6.9 ledger (design/peermoor/areas/area6-steps.md): the shipped
+// slice carries exactly the two adopted exercise-quests rows —
+// trace-the-route (A5.8/A5.9) and clear-the-rack (A6.9) — in content
+// order, each pinned full-row (id, giver, three steps kind+target in
+// order, reward marks, repeatable false). This is the conscious
+// update 078's flag anticipated when the second row landed: a pin
+// evolution, not a loosening. Content order matters (D5 derives
+// acceptance priority in content order), so the rows are index-pinned
+// rather than set-matched — strictly stronger than a set form. The
 // Q3b §7.1 "empty quests.json" statement amendment rides A5.10 —
 // the owner pick is the current authority.
 func TestSliceQuestsAdopted(t *testing.T) {
 	w := loadWorld(t)
-	if len(w.Quests) != 1 {
-		t.Fatalf("len(Quests) = %d (%+v), want exactly the one A5.8-adopted row", len(w.Quests), w.Quests)
+	want := []struct {
+		id, giver string
+		steps     []QuestStep
+		marks     int
+	}{
+		{
+			id: "trace-the-route", giver: "traceroute",
+			steps: []QuestStep{
+				{Kind: StepGoto, Target: "blackhole"},
+				{Kind: StepKill, Target: "flapper"},
+				{Kind: StepAcquire, Target: "prefix"},
+			},
+			marks: 20,
+		},
+		{
+			id: "clear-the-rack", giver: "cage-hand",
+			steps: []QuestStep{
+				{Kind: StepGoto, Target: "cold-aisle"},
+				{Kind: StepKill, Target: "hot-aisle-crawler"},
+				{Kind: StepAcquire, Target: "jumper"},
+			},
+			marks: 20,
+		},
 	}
-	q := w.Quests[0]
-	if q.ID != "trace-the-route" || q.Giver != "traceroute" {
-		t.Errorf("quest = id %q giver %q, want trace-the-route / traceroute (A5.8 row)", q.ID, q.Giver)
+	if len(w.Quests) != len(want) {
+		t.Fatalf("len(Quests) = %d (%+v), want the %d adopted rows (A5.8 + A6.9)",
+			len(w.Quests), w.Quests, len(want))
 	}
-	wantSteps := []QuestStep{
-		{Kind: StepGoto, Target: "blackhole"},
-		{Kind: StepKill, Target: "flapper"},
-		{Kind: StepAcquire, Target: "prefix"},
-	}
-	if len(q.Steps) != len(wantSteps) {
-		t.Fatalf("steps = %d (%+v), want the three A5.8 steps", len(q.Steps), q.Steps)
-	}
-	for i, want := range wantSteps {
-		if q.Steps[i] != want {
-			t.Errorf("step[%d] = %+v, want %+v", i, q.Steps[i], want)
+	for i, exp := range want {
+		q := w.Quests[i]
+		if q.ID != exp.id || q.Giver != exp.giver {
+			t.Errorf("quest[%d] = id %q giver %q, want %q / %q", i, q.ID, q.Giver, exp.id, exp.giver)
 		}
-	}
-	if q.Reward == nil || q.Reward.Marks != 20 {
-		t.Errorf("reward = %+v, want marks 20 (A5.8 row)", q.Reward)
-	}
-	if q.Repeatable {
-		t.Errorf("repeatable = true, want false (A5.8 row default)")
+		if len(q.Steps) != len(exp.steps) {
+			t.Errorf("quest[%d] (%s) steps = %d (%+v), want %d", i, q.ID, len(q.Steps), q.Steps, len(exp.steps))
+			continue
+		}
+		for j, s := range exp.steps {
+			if q.Steps[j] != s {
+				t.Errorf("quest[%d] (%s) step[%d] = %+v, want %+v", i, q.ID, j, q.Steps[j], s)
+			}
+		}
+		if q.Reward == nil || q.Reward.Marks != exp.marks {
+			t.Errorf("quest[%d] (%s) reward = %+v, want marks %d", i, q.ID, q.Reward, exp.marks)
+		}
+		if q.Repeatable {
+			t.Errorf("quest[%d] (%s) repeatable = true, want false", i, q.ID)
+		}
 	}
 }
 

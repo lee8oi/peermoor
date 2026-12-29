@@ -16,6 +16,7 @@
     "id": "jumper",
     "name": "a jumper",
     "description": "A jumper from The Rack. The broker buys it.",
-    "value": 10
+    "value": 10,
+    "price": 20
   }
 ]

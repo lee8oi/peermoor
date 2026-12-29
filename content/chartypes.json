@@ -71,7 +71,13 @@
     "room": "cage-row",
     "respawn": 60,
     "aggressive": false,
-    "schedule": ["cage-row", "cold-aisle"]
+    "schedule": ["cage-row", "cold-aisle"],
+    "dialogue": [
+      {
+        "keywords": ["commission", "job"],
+        "response": "Walk the cold aisle to the rack, break the crawler, and bring back a jumper. That is the commission."
+      }
+    ]
   },
   {
     "id": "hot-aisle-crawler",

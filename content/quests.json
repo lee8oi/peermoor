@@ -9,5 +9,16 @@
       { "kind": "acquire", "target": "prefix" }
     ],
     "reward": { "marks": 20 }
+  },
+  {
+    "id": "clear-the-rack",
+    "name": "Clear the Rack",
+    "giver": "cage-hand",
+    "steps": [
+      { "kind": "goto", "target": "cold-aisle" },
+      { "kind": "kill", "target": "hot-aisle-crawler" },
+      { "kind": "acquire", "target": "jumper" }
+    ],
+    "reward": { "marks": 20 }
   }
 ]
