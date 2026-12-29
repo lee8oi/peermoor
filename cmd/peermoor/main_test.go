@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -216,5 +217,103 @@ func TestServeLifecycle(t *testing.T) {
 	// from Load).
 	if _, err := os.Stat(filepath.Join(dataDir, "state.json")); err != nil {
 		t.Errorf("state.json missing after shutdown: %v", err)
+	}
+}
+
+// TestServeFreshDataDirBeforeFirstJournal is the fresh-checkout nit:
+// the -data path does not exist yet, and the engine journals on its
+// first dirty tick — serveRun must create the dir (0700) before the
+// engine starts, so the first append finds it instead of logging
+// `journal append: open data/events.jsonl: no such file or directory`.
+// A registered character's arrival emits room.entered, forcing that
+// first journal write.
+func TestServeFreshDataDirBeforeFirstJournal(t *testing.T) {
+	// The fresh-checkout condition: the data dir itself is absent
+	// (t.TempDir() exists — the -data path below it must not).
+	dataDir := filepath.Join(t.TempDir(), "data")
+
+	// The journal logs to the stdlib default logger (the engine has
+	// no logger); capture it to assert the error never appears.
+	oldLog := log.Writer()
+	var logOut syncOut
+	log.SetOutput(&logOut)
+	defer log.SetOutput(oldLog)
+
+	var out syncOut
+	stop := make(chan os.Signal, 1)
+	code := make(chan int, 1)
+	go func() {
+		code <- serveRun(
+			filepath.Join("..", "..", "content"), dataDir,
+			"127.0.0.1:0", "127.0.0.1:0", &out, io.Discard, stop)
+	}()
+
+	// Both listeners report (TestServeLifecycle's pattern) — the
+	// engine is already running by then, so the dir must exist now.
+	var textAddr string
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		s := out.String()
+		_, okH := listenAddr(s, "http")
+		if x, ok := listenAddr(s, "text"); ok {
+			textAddr = x
+		}
+		if okH && textAddr != "" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("serve never reported its listeners: %q", s)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	fi, err := os.Stat(dataDir)
+	if err != nil {
+		t.Fatalf("data dir missing before first journal write: %v", err)
+	}
+	if fi.Mode().Perm() != 0o700 {
+		t.Errorf("data dir mode = %o, want 700 (store.Save's mode)", fi.Mode().Perm())
+	}
+
+	// Force the first dirty tick: register a character — the arrival
+	// emits room.entered (arrivals always emit, §4.14.3), and the
+	// commit journals it.
+	tc := dialSliceText(t, textAddr)
+	defer tc.close()
+	tc.wait(t, "Peermoor — the lattice is open.", 10*time.Second)
+	tc.wait(t, "name: ", 10*time.Second)
+	tc.send(t, "fresh-runner")
+	tc.wait(t, "new account — password: ", 10*time.Second)
+	tc.send(t, "fresh-pass-8")
+	tc.wait(t, "confirm: ", 10*time.Second)
+	tc.send(t, "fresh-pass-8")
+	tc.wait(t, "new character — name [", 10*time.Second)
+	tc.send(t, "")
+	tc.wait(t, "The Exchange", 10*time.Second)
+
+	// The journal write itself succeeded: O_CREATE makes events.jsonl
+	// only when OpenFile found the directory.
+	journal := filepath.Join(dataDir, "events.jsonl")
+	deadline = time.Now().Add(10 * time.Second)
+	for {
+		if _, err := os.Stat(journal); err == nil {
+			break
+		} else if time.Now().After(deadline) {
+			t.Fatalf("events.jsonl never appeared: %v (log: %q)", err, logOut.String())
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if s := logOut.String(); strings.Contains(s, "journal append") {
+		t.Errorf("journal error logged on fresh serve: %s", s)
+	}
+
+	// Clean shutdown, exit 0 (§4.5).
+	stop <- syscall.SIGTERM
+	select {
+	case c := <-code:
+		if c != 0 {
+			t.Errorf("serve exit = %d, want 0", c)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("serve did not stop on SIGTERM")
 	}
 }

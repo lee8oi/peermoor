@@ -99,6 +99,16 @@ func serveRun(contentDir, dataDir, httpAddr, textAddr string, stdout, stderr io.
 		printErr(stderr, err.Error())
 		return 1
 	}
+	// Fresh checkout: the dir does not exist yet, and the engine's
+	// first dirty tick journals (events.jsonl) before the store's
+	// save path ever runs its own MkdirAll — create it up front,
+	// 0700 like store.Save (§4.2), or the first append logs
+	// "no such file or directory". Before the engine starts, so
+	// every serve path finds it; a failure refuses the serve.
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		printErr(stderr, fmt.Errorf("serve: data dir: %w", err).Error())
+		return 1
+	}
 	data := store.New(dataDir)
 	if err := data.Load(world); err != nil {
 		printErr(stderr, err.Error())
