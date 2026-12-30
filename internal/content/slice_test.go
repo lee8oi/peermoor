@@ -41,10 +41,10 @@ func TestSliceLoad(t *testing.T) {
 	if len(w.Chartypes) != 7 {
 		t.Errorf("len(Chartypes) = %d, want 7", len(w.Chartypes))
 	}
-	if len(w.Itemtypes) != 3 {
-		t.Errorf("len(Itemtypes) = %d, want 3", len(w.Itemtypes))
+	if len(w.Itemtypes) != 4 {
+		t.Errorf("len(Itemtypes) = %d, want 4", len(w.Itemtypes))
 	}
-	wantItems := map[string]bool{"brass-token": true, "prefix": true, "jumper": true}
+	wantItems := map[string]bool{"brass-token": true, "prefix": true, "jumper": true, "keepalive": true}
 	for _, it := range w.Itemtypes {
 		if !wantItems[it.ID] {
 			t.Errorf("unexpected itemtype %q", it.ID)
@@ -282,7 +282,7 @@ func TestSliceNumbers(t *testing.T) {
 		}
 	}
 
-	wantItemValues := map[string]int{"brass-token": 5, "prefix": 8, "jumper": 10}
+	wantItemValues := map[string]int{"brass-token": 5, "prefix": 8, "jumper": 10, "keepalive": 5}
 	if len(w.Itemtypes) != len(wantItemValues) {
 		t.Fatalf("itemtypes = %+v, want %d wares", w.Itemtypes, len(wantItemValues))
 	}
@@ -589,16 +589,46 @@ func TestSliceChartypesSilent(t *testing.T) {
 	}
 }
 
-// D6a/D6c §7.4: the shipped slice carries no behaviour fields — every
-// itemtype stays plain, so `use` is refused on everything shipped.
+// heal-path card + §4.15.4 item 6: the shipped slice carries exactly
+// one usable itemtype — keepalive (behaviour consumable, effect hp) —
+// and every other itemtype stays plain, so `use` is refused on all of
+// them.
 func TestSliceNoConsumable(t *testing.T) {
 	w := loadWorld(t)
+	var usable []string
 	for _, it := range w.Itemtypes {
 		if it.Behaviour == "consumable" || it.Behaviour == "charged" ||
 			it.Effect != "" || it.Amount != 0 || it.Charges != 0 {
-			t.Errorf("itemtype %q ships behaviour fields (behaviour %q, effect %q, amount %d, charges %d)",
-				it.ID, it.Behaviour, it.Effect, it.Amount, it.Charges)
+			usable = append(usable, it.ID)
+			if it.ID != "keepalive" {
+				t.Errorf("itemtype %q ships behaviour fields but is not the slice's one consumable (behaviour %q, effect %q, amount %d, charges %d)",
+					it.ID, it.Behaviour, it.Effect, it.Amount, it.Charges)
+			}
+			continue
 		}
+		if it.Behaviour != "" && it.Behaviour != "plain" {
+			t.Errorf("itemtype %q: behaviour %q, want plain or absent", it.ID, it.Behaviour)
+		}
+	}
+	if len(usable) != 1 || usable[0] != "keepalive" {
+		t.Errorf("usable itemtypes = %v, want exactly [keepalive]", usable)
+	}
+
+	// heal-path 085: the one consumable's authored shape — flat hp
+	// amount, owner-gated price 10 (value 5, convention B), sold by
+	// the broker via the Q1b offer rule.
+	var ka *Itemtype
+	for i := range w.Itemtypes {
+		if w.Itemtypes[i].ID == "keepalive" {
+			ka = &w.Itemtypes[i]
+		}
+	}
+	if ka == nil {
+		t.Fatal("keepalive itemtype missing")
+	}
+	if ka.Name != "a keepalive" || ka.Behaviour != "consumable" ||
+		ka.Effect != "hp" || ka.Amount != 10 || ka.Value != 5 || ka.Price != 10 {
+		t.Errorf("keepalive = %+v, want name a keepalive, consumable/hp amount 10, value 5, price 10", ka)
 	}
 }
 

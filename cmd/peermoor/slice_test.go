@@ -639,7 +639,7 @@ func sliceArea5Text(t *testing.T, tc *sliceText) {
 	tc.send(t, "sell prefix")
 	tc.wait(t, "You sell a prefix for 8 marks.", 10*time.Second)
 	tc.send(t, "list")
-	tc.wait(t, "The broker buys: a brass tag (5 marks), a prefix (8 marks), a jumper (10 marks).", 10*time.Second)
+	tc.wait(t, "The broker buys: a brass tag (5 marks), a prefix (8 marks), a jumper (10 marks), a keepalive (5 marks).", 10*time.Second)
 	tc.send(t, "status")
 	tc.wait(t, "XP 41/60", 10*time.Second)
 	tc.wait(t, "— 33 marks", 10*time.Second) // 5 + prefix 8 + reward 20
@@ -739,7 +739,7 @@ func sliceArea5WS(t *testing.T, wc *sliceWS) {
 	wc.sendInput(t, "sell prefix")
 	wc.waitLine(t, "You sell a prefix for 8 marks.", 10*time.Second)
 	wc.sendInput(t, "list")
-	wc.waitLine(t, "The broker buys: a brass tag (5 marks), a prefix (8 marks), a jumper (10 marks).", 10*time.Second)
+	wc.waitLine(t, "The broker buys: a brass tag (5 marks), a prefix (8 marks), a jumper (10 marks), a keepalive (5 marks).", 10*time.Second)
 	wc.sendInput(t, "status")
 	wc.waitLine(t, "XP 41/60", 10*time.Second)
 	wc.waitLine(t, "— 33 marks", 10*time.Second) // 5 + prefix 8 + reward 20
@@ -914,7 +914,7 @@ func sliceArea6Text(t *testing.T, tc *sliceText) {
 	tc.send(t, "sell jumper")
 	tc.wait(t, "You sell a jumper for 10 marks.", 10*time.Second)
 	tc.send(t, "list")
-	tc.wait(t, "The broker buys: a brass tag (5 marks), a prefix (8 marks), a jumper (10 marks).", 10*time.Second)
+	tc.wait(t, "The broker buys: a brass tag (5 marks), a prefix (8 marks), a jumper (10 marks), a keepalive (5 marks).", 10*time.Second)
 	tc.send(t, "status")
 	tc.wait(t, "XP 59/60", 10*time.Second)
 	tc.wait(t, "— 63 marks", 10*time.Second) // 5 + 8 + 10 + both 20s
@@ -971,7 +971,7 @@ func sliceArea6WS(t *testing.T, wc *sliceWS) {
 	wc.sendInput(t, "sell jumper")
 	wc.waitLine(t, "You sell a jumper for 10 marks.", 10*time.Second)
 	wc.sendInput(t, "list")
-	wc.waitLine(t, "The broker buys: a brass tag (5 marks), a prefix (8 marks), a jumper (10 marks).", 10*time.Second)
+	wc.waitLine(t, "The broker buys: a brass tag (5 marks), a prefix (8 marks), a jumper (10 marks), a keepalive (5 marks).", 10*time.Second)
 	wc.sendInput(t, "status")
 	wc.waitLine(t, "XP 59/60", 10*time.Second)
 	wc.waitLine(t, "— 63 marks", 10*time.Second) // 5 + 8 + 10 + both 20s
@@ -1189,7 +1189,7 @@ func sliceTextPass(t *testing.T, sv *sliceServe) {
 	tc.send(t, "sell brass")
 	tc.wait(t, "You sell a brass tag for 5 marks.", 10*time.Second)
 	tc.send(t, "list")
-	tc.wait(t, "The broker buys: a brass tag (5 marks), a prefix (8 marks), a jumper (10 marks).", 10*time.Second)
+	tc.wait(t, "The broker buys: a brass tag (5 marks), a prefix (8 marks), a jumper (10 marks), a keepalive (5 marks).", 10*time.Second)
 	tc.send(t, "status")
 	tc.wait(t, "XP 20/40", 10*time.Second)
 
@@ -1326,7 +1326,7 @@ func sliceWSPass(t *testing.T, sv *sliceServe) {
 	wc.sendInput(t, "sell brass")
 	wc.waitLine(t, "You sell a brass tag for 5 marks.", 10*time.Second)
 	wc.sendInput(t, "list")
-	wc.waitLine(t, "The broker buys: a brass tag (5 marks), a prefix (8 marks), a jumper (10 marks).", 10*time.Second)
+	wc.waitLine(t, "The broker buys: a brass tag (5 marks), a prefix (8 marks), a jumper (10 marks), a keepalive (5 marks).", 10*time.Second)
 	wc.sendInput(t, "status")
 	wc.waitLine(t, "XP 20/40", 10*time.Second)
 

@@ -18,5 +18,15 @@
     "description": "A jumper from The Rack. The broker buys it.",
     "value": 10,
     "price": 20
+  },
+  {
+    "id": "keepalive",
+    "name": "a keepalive",
+    "description": "A kit that keeps you alive. The broker sells it.",
+    "value": 5,
+    "price": 10,
+    "behaviour": "consumable",
+    "effect": "hp",
+    "amount": 10
   }
 ]

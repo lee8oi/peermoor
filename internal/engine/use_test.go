@@ -263,3 +263,69 @@ func TestUseCharged(t *testing.T) {
 		t.Errorf("next_seq = %d, want 4 (three uses, refusals silent)", got)
 	}
 }
+
+// heal-path 085: the SHIPPED keepalive (content/itemtypes.json) —
+// flat amount 10, clamp at max, full-HP refusal, consumed on use.
+// Engine machinery is D6a's; this pins the content authoring against
+// it.
+func TestShippedKeepaliveUse(t *testing.T) {
+	world := shippedWorld(t)
+	var ka *content.Itemtype
+	for i := range world.Itemtypes {
+		if world.Itemtypes[i].ID == "keepalive" {
+			ka = &world.Itemtypes[i]
+		}
+	}
+	if ka == nil {
+		t.Fatal("keepalive missing from shipped content")
+	}
+	if ka.Behaviour != "consumable" || ka.Effect != "hp" || ka.Amount != 10 {
+		t.Fatalf("keepalive = %+v, want consumable/hp amount 10", ka)
+	}
+
+	e := newTestEngine(85)
+	e.world = world
+	sink := NewSink(8)
+	e.Subscribe("ch_aaa", sink)
+	defer func() {
+		e.Unsubscribe(sink)
+		sink.Close()
+	}()
+	alice := e.st.Characters["ch_aaa"]
+
+	// Flat restore: HP 20 + 10 → 30 (MaxHP 30), item gone, one item.used.
+	e.st.Items = append(e.st.Items, store.Item{ID: "i_ka", Itemtype: "keepalive", Holder: "ch_aaa"})
+	alice.HP = 20
+	runLine(t, e, sink, "use keepalive")
+	ev := firstEvent(t, sink)
+	if ev.Type != event.TypeItemUsed || ev.Data["itemtype"] != "keepalive" ||
+		ev.Data["effect"] != "hp" || ev.Data["amount"] != 10 {
+		t.Errorf("event = %+v, want item.used {keepalive hp 10}", ev)
+	}
+	if alice.HP != 30 {
+		t.Errorf("hp = %d, want 30 (20 + 10)", alice.HP)
+	}
+	if e.itemByID("i_ka") != nil {
+		t.Error("used keepalive still in state (consumable is gone after one use)")
+	}
+
+	// Clamp: HP 25 + 10 → 30, not beyond.
+	e.st.Items = append(e.st.Items, store.Item{ID: "i_ka2", Itemtype: "keepalive", Holder: "ch_aaa"})
+	alice.HP = 25
+	runLine(t, e, sink, "use keepalive")
+	firstEvent(t, sink)
+	if alice.HP != 30 {
+		t.Errorf("clamped hp = %d, want 30", alice.HP)
+	}
+
+	// Full: refused with the existing message, item kept.
+	e.st.Items = append(e.st.Items, store.Item{ID: "i_ka3", Itemtype: "keepalive", Holder: "ch_aaa"})
+	alice.HP = 30
+	runLine(t, e, sink, "use keepalive")
+	if it := <-sink.C(); it.Refusal != refusalFullHealth || it.Event != nil {
+		t.Errorf("full use = %+v, want %q", it, refusalFullHealth)
+	}
+	if e.itemByID("i_ka3") == nil {
+		t.Error("refused use must keep the item")
+	}
+}

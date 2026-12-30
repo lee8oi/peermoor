@@ -9,6 +9,7 @@ package engine
 // types).
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/lee8oi/peermoor/internal/content"
@@ -438,5 +439,69 @@ func TestBuyVerbOneInstancePerCommand(t *testing.T) {
 	}
 	if alice.Marks != 2 || held != 2 {
 		t.Errorf("refused buy mutated state: marks %d held %d", alice.Marks, held)
+	}
+}
+
+// heal-path 085: the SHIPPED keepalive rides the Q1b offer rule —
+// value > 0, authored price 10 — so bare `buy` lists it at 10 marks
+// and a purchase charges 10. Content + offer machinery only; no new
+// buy code.
+func TestShippedKeepaliveOfferedAtPrice(t *testing.T) {
+	world := shippedWorld(t)
+	var ka *content.Itemtype
+	for i := range world.Itemtypes {
+		if world.Itemtypes[i].ID == "keepalive" {
+			ka = &world.Itemtypes[i]
+		}
+	}
+	if ka == nil {
+		t.Fatal("keepalive missing from shipped content")
+	}
+	if got := offerPrice(ka); got != 10 {
+		t.Fatalf("offerPrice(keepalive) = %d, want 10 (authored price)", got)
+	}
+
+	e := newTestEngine(86)
+	e.world = world
+	sink := NewSink(8)
+	e.Subscribe("ch_aaa", sink)
+	defer func() {
+		e.Unsubscribe(sink)
+		sink.Close()
+	}()
+	alice := e.st.Characters["ch_aaa"]
+	alice.Marks = 25
+
+	// Bare `buy` lists every offered ware at price-else-value;
+	// keepalive appears at its authored price 10.
+	runLine(t, e, sink, "buy")
+	got := <-sink.C()
+	if got.Refusal != "" || len(got.Lines) != 1 {
+		t.Fatalf("bare buy = %+v, want the listing line", got)
+	}
+	if !strings.Contains(got.Lines[0], "a keepalive (10 marks)") {
+		t.Errorf("listing = %q, want a keepalive (10 marks)", got.Lines[0])
+	}
+
+	// Purchase: 10 marks leave, one instance lands in the hold.
+	runLine(t, e, sink, "buy keepalive")
+	ev1 := firstEvent(t, sink)
+	if ev1.Type != event.TypeShopTransaction ||
+		ev1.Data["itemtype"] != "keepalive" || ev1.Data["price"] != 10 ||
+		ev1.Data["direction"] != "buy" {
+		t.Fatalf("shop.transaction = %+v, want keepalive at price 10", ev1)
+	}
+	firstEvent(t, sink) // item.acquired
+	if alice.Marks != 15 {
+		t.Errorf("marks = %d, want 15 (25 − 10)", alice.Marks)
+	}
+	held := 0
+	for _, it := range e.st.Items {
+		if it.Itemtype == "keepalive" && it.Holder == "ch_aaa" {
+			held++
+		}
+	}
+	if held != 1 {
+		t.Errorf("held keepalives = %d, want 1", held)
 	}
 }
