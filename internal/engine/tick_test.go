@@ -112,10 +112,11 @@ func TestKillEndsFightAndSetsRespawn(t *testing.T) {
 	if !vic.Dead || vic.HP != 0 {
 		t.Fatalf("victim = %+v, want dead at 0 HP", vic)
 	}
-	// Death lands on the first round (start + 10); respawn 600 later.
-	want := uint64(startTick) + CombatRoundTicks + RespawnTicks
+	// ch_vic is a player (no chartype): death lands on the first
+	// round (start + 10); player respawn 100 ticks later (§4.9.1).
+	want := uint64(startTick) + CombatRoundTicks + PlayerRespawnTicks
 	if vic.RespawnAt != want {
-		t.Errorf("respawn_at = %d, want %d (first round tick + 600)", vic.RespawnAt, want)
+		t.Errorf("respawn_at = %d, want %d (first round tick + 100)", vic.RespawnAt, want)
 	}
 	// combat.ended (died) then character.died (§5.6 order).
 	types := typeList(e.log)
@@ -136,36 +137,40 @@ func TestKillEndsFightAndSetsRespawn(t *testing.T) {
 func TestRespawnOnExactTick(t *testing.T) {
 	e := combatEngine(13)
 
-	// A dead player, due 600 ticks from now, was in the cut.
+	// A dead player, due 100 ticks from now, was in the cut.
 	alice := e.st.Characters["ch_aaa"]
 	alice.Dead = true
 	alice.HP = 0
-	alice.RespawnAt = e.st.Tick + RespawnTicks
+	alice.RespawnAt = e.st.Tick + PlayerRespawnTicks
 	alice.Room = "cut"
 
-	// A dead chart, due the same tick, respawns in its home room.
+	// A dead chart, due 600 ticks from now, respawns in its home room.
 	tramp := e.st.Characters["npc-tramp"]
 	tramp.Dead = true
 	tramp.HP = 0
 	tramp.RespawnAt = e.st.Tick + RespawnTicks
 	tramp.Room = "exchange"
 
-	// 600 steps: the phase sees Tick 7..606 — still dead (the setup
-	// stands in for the death step at Tick 7; respawn is 600 ticks
-	// after it).
-	for i := 0; i < int(RespawnTicks); i++ {
+	// Player deadline: still dead after PlayerRespawnTicks steps
+	// (respawnTick sees Tick at the start of each step; RespawnAt is
+	// start+100, so the first eligible step is the one after Tick
+	// reaches RespawnAt). The chart must still be dead throughout.
+	for i := 0; i < int(PlayerRespawnTicks); i++ {
 		if err := e.Step(); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if !e.st.Characters["ch_aaa"].Dead || !e.st.Characters["npc-tramp"].Dead {
-		t.Fatal("respawned before the 600-tick deadline")
+	if !e.st.Characters["ch_aaa"].Dead {
+		t.Fatal("player respawned before the 100-tick deadline")
+	}
+	if !e.st.Characters["npc-tramp"].Dead {
+		t.Fatal("chart respawned before the 600-tick deadline")
 	}
 	if n := countTypes(e.log, event.TypeCharacterRespawned); n != 0 {
 		t.Fatalf("respawn events before deadline: %d", n)
 	}
 
-	// The next step's phase sees Tick == RespawnAt: both return.
+	// The next step's phase sees Tick == player RespawnAt: alice returns.
 	if err := e.Step(); err != nil {
 		t.Fatal(err)
 	}
@@ -176,12 +181,74 @@ func TestRespawnOnExactTick(t *testing.T) {
 	if alice.Level != 2 || alice.XP != 25 || alice.Marks != 7 {
 		t.Errorf("respawn must keep level/XP/marks: %+v", alice)
 	}
+	if !e.st.Characters["npc-tramp"].Dead {
+		t.Fatal("chart must still be dead at the player deadline")
+	}
+	if n := countTypes(e.log, event.TypeCharacterRespawned); n != 1 {
+		t.Fatalf("respawn events after player deadline = %d, want 1", n)
+	}
+
+	// Chart deadline: still dead until its own 600-tick mark.
+	// After the player's return step, Tick = start+PlayerRespawnTicks+1;
+	// RespawnTicks-PlayerRespawnTicks further steps put the chart's
+	// RespawnAt on the next respawnTick (the last of those steps).
+	for i := 0; i < int(RespawnTicks-PlayerRespawnTicks); i++ {
+		if err := e.Step(); err != nil {
+			t.Fatal(err)
+		}
+	}
 	tramp = e.st.Characters["npc-tramp"]
 	if tramp.Dead || tramp.HP != tramp.MaxHP || tramp.Room != "spur" {
 		t.Errorf("chart after respawn = %+v, want alive in its home room spur", tramp)
 	}
 	if n := countTypes(e.log, event.TypeCharacterRespawned); n != 2 {
 		t.Errorf("respawn events = %d, want 2", n)
+	}
+}
+
+// Mob-deadline regression (task 084): a chart kill still sets
+// RespawnAt = deathTick + RespawnTicks (600 = content respawn:60 ×
+// 10 Hz). Player path is 100 ticks — this pins the chart path so a
+// shared-constant slip cannot silently shorten mob timers.
+func TestChartKillKeeps600TickDeadline(t *testing.T) {
+	e := killEngine(t, 1, "road-tramp", "road-tramp", "spur")
+
+	// Content authority: chartypes.json respawn:60 for road-tramp.
+	var chartRespawn int
+	for i := range e.world.Chartypes {
+		if e.world.Chartypes[i].ID == "road-tramp" {
+			chartRespawn = e.world.Chartypes[i].Respawn
+		}
+	}
+	if chartRespawn != 60 {
+		t.Fatalf("content road-tramp respawn = %d, want 60", chartRespawn)
+	}
+	// 60 s × 10 Hz == RespawnTicks — content-derived equality.
+	if uint64(chartRespawn)*10 != RespawnTicks {
+		t.Errorf("content %ds × 10 = %d, want RespawnTicks %d",
+			chartRespawn, chartRespawn*10, RespawnTicks)
+	}
+
+	driveKill(t, e)
+	vic := e.st.Characters["npc-vic"]
+	if !vic.Dead {
+		t.Fatal("chart victim never died")
+	}
+	// fightRound stamps RespawnAt = Tick + RespawnTicks during the
+	// death Step; Step then increments Tick. driveKill exits on that
+	// death Step, so RespawnAt == (st.Tick-1) + RespawnTicks.
+	want := e.st.Tick - 1 + RespawnTicks
+	if vic.RespawnAt != want {
+		t.Errorf("chart RespawnAt = %d, want %d (death tick %d + 600)",
+			vic.RespawnAt, want, e.st.Tick-1)
+	}
+	if vic.RespawnAt <= e.st.Tick {
+		t.Errorf("chart RespawnAt = %d must still be in the future (tick %d)",
+			vic.RespawnAt, e.st.Tick)
+	}
+	// Player path stays distinct (§4.9.1 owner answer).
+	if PlayerRespawnTicks != 100 {
+		t.Errorf("PlayerRespawnTicks = %d, want 100", PlayerRespawnTicks)
 	}
 }
 

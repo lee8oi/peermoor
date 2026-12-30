@@ -230,7 +230,13 @@ func Lines(ev event.Event, obs Observer, snap Snapshot) []string {
 
 	case event.TypeCharacterDied:
 		if second {
-			return []string{"You are dead."}
+			// D13 §4.9.1: two-line death notice for the victim
+			// (one-shot at death; no countdown ticks). Chart
+			// death rendering (others' view) is unchanged.
+			return []string{
+				"You are dead.",
+				"You will respawn at the Exchange in 10 seconds.",
+			}
 		}
 		return []string{ev.Subject.Name + " is dead."}
 

@@ -122,6 +122,9 @@ const (
 	// targetable, §9.3).
 	refusalNoCommissions = "You have no commissions to abandon."
 	refusalNoCommission  = "You have no commission by that name."
+	// D13 §4.9.1 dead-state action gate (wording pinned there):
+	// every verb except `look` while `dead`. Static — no timer math.
+	refusalDead = "You are dead. You will respawn at the Exchange."
 )
 
 // DefaultHandlers returns the shipped handler for every slice verb

@@ -2921,3 +2921,106 @@ func TestMailDeleteReply(t *testing.T) {
 		t.Errorf("list empty after drain = %+v", it)
 	}
 }
+
+// --- D13 §4.9.1 dead-state action gate ---------------------------------------
+
+// While `dead`, every verb is refused at dispatch except `look`, on
+// the existing refusal channel with the pinned static text (no timer
+// math). Refusals emit no event and leave state untouched. Respawn
+// path itself (full HP, home room, character.respawned) is unchanged.
+func TestDeadStateVerbGate(t *testing.T) {
+	e := newTestEngine(84)
+	alice := e.st.Characters["ch_aaa"]
+	alice.Dead = true
+	alice.HP = 0
+	alice.RespawnAt = e.st.Tick + PlayerRespawnTicks
+	// Stage resolvable args so a missing gate would not refuse at
+	// parse: wild room (attack legal), victim in room, item on the
+	// ground, announced exit east.
+	alice.Room = "spur"
+	e.st.Characters["ch_vic"].Room = "spur"
+	e.st.Items[0].Room = "spur" // fixture brass-token
+
+	sink := NewSink(16)
+	e.Subscribe("ch_aaa", sink)
+	t.Cleanup(func() {
+		e.Unsubscribe(sink)
+		sink.Close()
+	})
+
+	// attack / get / go: refused with the D13 line — not the parse
+	// or handler refusals those lines would otherwise produce.
+	// (`get brass` is the §3.3 slug-prefix form that resolves.)
+	for _, line := range []string{"attack victim", "get brass", "go east"} {
+		runLine(t, e, sink, line)
+		it := <-sink.C()
+		if it.Refusal != refusalDead {
+			t.Errorf("%q → %+v, want refusal %q", line, it, refusalDead)
+		}
+		if it.Event != nil || len(it.Lines) != 0 {
+			t.Errorf("%q must be a pure refusal (no event/lines): %+v", line, it)
+		}
+	}
+	if refusalDead != "You are dead. You will respawn at the Exchange." {
+		t.Errorf("refusalDead = %q, want the §4.9.1 pin", refusalDead)
+	}
+
+	// State untouched by the refusals: still dead, same room/pack.
+	if !alice.Dead || alice.Room != "spur" || alice.HP != 0 {
+		t.Errorf("dead actor mutated: %+v", alice)
+	}
+	if e.st.Items[0].Holder != "" {
+		t.Errorf("get while dead acquired item: %+v", e.st.Items[0])
+	}
+	if e.log.Len() != 0 || e.log.NextSeq() != 1 {
+		t.Errorf("gate emitted events: len=%d next=%d", e.log.Len(), e.log.NextSeq())
+	}
+
+	// look is the allowlist exception: session lines, no refusal.
+	runLine(t, e, sink, "look")
+	it := <-sink.C()
+	if it.Refusal != "" || it.Event != nil || len(it.Lines) == 0 {
+		t.Errorf("look while dead = %+v, want room-block lines", it)
+	}
+}
+
+// Two-line death notice (D13 §4.9.1): the victim's character.died
+// view is `You are dead.` + the 10-second respawn line; the others'
+// view is unchanged (`<name> is dead.`). Respawn arrival feedback
+// (character.respawned + §5.5 block) is covered by glass_test.
+func TestDeathNoticeTwoLines(t *testing.T) {
+	e := combatEngine(85)
+	e.st.Characters["ch_vic"].HP = 1
+	startFight(t, e)
+	for i := 0; i < int(CombatRoundTicks)+2 && len(e.combat) > 0; i++ {
+		if err := e.Step(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	vic := e.st.Characters["ch_vic"]
+	if !vic.Dead {
+		t.Fatal("victim never died")
+	}
+	died := eventsOf(e.log, event.TypeCharacterDied)
+	if len(died) != 1 {
+		t.Fatalf("character.died events = %d, want 1", len(died))
+	}
+	got := render.Lines(died[0], render.Observer{ID: "ch_vic", Name: "victim"}, RenderView(e.Published()))
+	want := []string{
+		"You are dead.",
+		"You will respawn at the Exchange in 10 seconds.",
+	}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Errorf("victim death lines = %#v, want %#v", got, want)
+	}
+	// Player deadline on this death: 100 ticks (not 600).
+	if vic.RespawnAt == 0 || vic.RespawnAt-e.st.Tick > PlayerRespawnTicks+1 {
+		t.Errorf("player RespawnAt = %d (tick %d), want ~%d ahead",
+			vic.RespawnAt, e.st.Tick, PlayerRespawnTicks)
+	}
+	// Others still see the one-line chart/player death form.
+	other := render.Lines(died[0], render.Observer{ID: "ch_aaa", Name: "alice"}, RenderView(e.Published()))
+	if len(other) != 1 || other[0] != "victim is dead." {
+		t.Errorf("other death lines = %#v, want [\"victim is dead.\"]", other)
+	}
+}

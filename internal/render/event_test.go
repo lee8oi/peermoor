@@ -318,7 +318,7 @@ var eventCases = []struct {
 			Actor: char("c-kill", "the broker"), Subject: char("c-me", "mara")},
 		actor:     Observer{ID: "c-me", Name: "mara"},
 		others:    Observer{ID: "c-x", Name: "bob"},
-		wantActor: []string{"You are dead."},
+		wantActor: []string{"You are dead.", "You will respawn at the Exchange in 10 seconds."},
 		wantOther: []string{"mara is dead."},
 	},
 	{

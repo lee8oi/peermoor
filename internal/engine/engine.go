@@ -24,7 +24,14 @@ const (
 	TickEvery = 100 * time.Millisecond
 	// CombatRoundTicks is the 1 s combat round (§4.9.3).
 	CombatRoundTicks uint64 = 10
-	// RespawnTicks is the 60 s death-to-respawn delay (§4.9.1).
+	// PlayerRespawnTicks is the 10 s player death-to-respawn delay
+	// (§4.9.1; owner gate 2026-12-29: 10 s player-only — mobs stay
+	// at RespawnTicks). Tick math: 10 s × 10 Hz = 100 ticks.
+	PlayerRespawnTicks uint64 = 100
+	// RespawnTicks is the 60 s chart/mob death-to-respawn delay
+	// (§1-vocabulary mob rows; content chartypes.json respawn:60).
+	// Content Chartype.Respawn is validated but not read at death —
+	// this constant still drives chart RespawnAt (flagged task 084).
 	RespawnTicks uint64 = 600
 	// PatrolTicks is the §4.15.2 patrol cadence: a scheduled chart
 	// steps one room on every tick where Tick%PatrolTicks == 0.
@@ -589,7 +596,7 @@ func (e *Engine) Step() error {
 	tickEvents = append(tickEvents, evs...)
 	dirty = dirty || d
 
-	// 3. respawns (600-tick deadlines).
+	// 3. respawns (player 100-tick / chart 600-tick deadlines).
 	evs, d = e.respawnTick()
 	tickEvents = append(tickEvents, evs...)
 	dirty = dirty || d
@@ -714,6 +721,13 @@ func (e *Engine) drainOne(s submit) ([]event.Event, bool) {
 	p, ref := e.reg.Parse(s.line, res)
 	if ref != nil {
 		s.sink.Enqueue(Item{Refusal: ref.Text})
+		return nil, false
+	}
+	// D13 §4.9.1 dead-state action gate: while dead, every verb is
+	// refused at dispatch except `look`, on the existing refusal
+	// channel (static text — no timer math). No event, no commit.
+	if actor.Dead && p.Verb.Name != "look" {
+		s.sink.Enqueue(Item{Refusal: refusalDead})
 		return nil, false
 	}
 	h := e.handlers[p.Verb.Name]
@@ -919,7 +933,7 @@ func (e *Engine) fightRound(eng *engagement) ([]event.Event, bool) {
 		})
 		if after <= 0 {
 			other.Dead = true
-			other.RespawnAt = e.st.Tick + RespawnTicks
+			other.RespawnAt = e.st.Tick + respawnTicksFor(other)
 			evs = append(evs,
 				event.Event{
 					Type:    event.TypeCombatEnded,
@@ -1045,7 +1059,19 @@ func (e *Engine) damageOf(c *store.Character) int {
 	return d
 }
 
-// --- respawns (§4.9.1: 600 ticks, full HP, home room) ---------------------
+// respawnTicksFor is the death-to-respawn deadline for a victim:
+// players PlayerRespawnTicks (100 = 10 s, §4.9.1 owner answer);
+// charts RespawnTicks (600 = 60 s, §1-vocabulary + content
+// respawn:60 authority). Chartype.Respawn does not flow into
+// RespawnAt — RespawnTicks remains the chart path constant.
+func respawnTicksFor(c *store.Character) uint64 {
+	if c.Chartype == "" {
+		return PlayerRespawnTicks
+	}
+	return RespawnTicks
+}
+
+// --- respawns (§4.9.1: player 100 / chart 600 ticks, full HP, home room) ---
 
 // respawnTick returns every character whose respawn deadline has
 // arrived: back at full HP in their room — players in the Exchange,
