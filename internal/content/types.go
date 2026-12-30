@@ -131,6 +131,13 @@ type Itemtype struct {
 	// Present only when behaviour is charged and required there
 	// (≥ 1, §7.5 rule 10); the per-instance count lives in state.
 	Charges int `json:"charges,omitempty"`
+	// Stackable is the D13a §7.4 stacking flag (2026-12-29):
+	// optional, absent = false — the itemtype never stacks. true
+	// makes same-itemtype pack copies merge into one record with
+	// qty (§4.2 D13); stacked `use` consumes one unit. Hard-barred
+	// true on behaviour container or charged (§7.5 rule 10);
+	// equipment is authored without the flag (default false).
+	Stackable bool `json:"stackable,omitempty"`
 }
 
 // Chartype is the template for an NPC or mob (§1.2, §7.3). Drops are

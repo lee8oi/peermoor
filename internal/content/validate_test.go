@@ -756,6 +756,64 @@ func TestValidateRule10Charges(t *testing.T) {
 	}
 }
 
+// D13a §7.5 rule 10 stacking: stackable, when present, is a bool
+// (JSON absent = false). stackable: true on a container or charged
+// itemtype is an error — the world is refused (hard-bar, designer
+// call). Absent or false on any behaviour is valid; true on plain /
+// consumable is valid.
+func TestValidateRule10StackableHardBar(t *testing.T) {
+	// Valid: stackable on plain (the default behaviour) and consumable.
+	w := validWorld()
+	w.Itemtypes[0].Stackable = true
+	if errs := Validate(w); len(errs) != 0 {
+		t.Errorf("stackable on plain refused: %v", errs)
+	}
+	w = validWorld()
+	w.Itemtypes[0].Behaviour = "consumable"
+	w.Itemtypes[0].Effect = "hunger"
+	w.Itemtypes[0].Amount = 25
+	w.Itemtypes[0].Stackable = true
+	if errs := Validate(w); len(errs) != 0 {
+		t.Errorf("stackable on consumable refused: %v", errs)
+	}
+
+	// Hard-bar: stackable true on container / charged → error.
+	w = validWorld()
+	w.Itemtypes[0].Behaviour = "container"
+	w.Itemtypes[0].Capacity = 2
+	w.Itemtypes[0].Stackable = true
+	if errs := Validate(w); !hasErr(errs, "stackable not allowed on a container") {
+		t.Errorf("stackable container errs = %v, want hard-bar", errs)
+	}
+	w = validWorld()
+	w.Itemtypes[0].Behaviour = "charged"
+	w.Itemtypes[0].Effect = "hp"
+	w.Itemtypes[0].Amount = 10
+	w.Itemtypes[0].Charges = 3
+	w.Itemtypes[0].Stackable = true
+	if errs := Validate(w); !hasErr(errs, "stackable not allowed on a charged") {
+		t.Errorf("stackable charged errs = %v, want hard-bar", errs)
+	}
+
+	// Absent / false on every behaviour stays valid.
+	for _, behaviour := range []string{"", "plain", "container", "charged"} {
+		w := validWorld()
+		w.Itemtypes[0].Behaviour = behaviour
+		w.Itemtypes[0].Stackable = false
+		if behaviour == "container" {
+			w.Itemtypes[0].Capacity = 1
+		}
+		if behaviour == "charged" {
+			w.Itemtypes[0].Charges = 3
+			w.Itemtypes[0].Effect = "hp"
+			w.Itemtypes[0].Amount = 10
+		}
+		if errs := Validate(w); len(errs) != 0 {
+			t.Errorf("stackable false on %q refused: %v", behaviour, errs)
+		}
+	}
+}
+
 // D7a §7.5 rule 11: doors — name non-empty single-line ≤ 480 bytes,
 // announced exits only, symmetric across the link.
 func TestValidateRule11Doors(t *testing.T) {

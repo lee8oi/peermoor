@@ -359,12 +359,13 @@ func TestParseGoAnnouncedExitsOnly(t *testing.T) {
 func TestParseItemResolution(t *testing.T) {
 	res := sliceResolver()
 
-	// Carried first, then ground; display name or slug prefix; case-insensitive.
+	// D4b: `get` resolves the ground pool only — a held copy never
+	// blocks resolution (carried-first stays for drop/sell/use).
 	cases := map[string]string{
-		"get a brass":   "i-1", // name prefix, carried
-		"get BRASS":     "i-1", // slug prefix, case-insensitive
-		"get rusty":     "i-3", // ground only after carried misses
-		"take a bronze": "i-2",
+		"get rusty":    "i-3", // ground, name prefix
+		"get RUSTY":    "i-3", // slug prefix, case-insensitive
+		"take rusty":   "i-3", // alias
+		"take a rusty": "i-3",
 	}
 	for line, wantID := range cases {
 		p, ref := mustParse(t, line, res)
@@ -377,12 +378,63 @@ func TestParseItemResolution(t *testing.T) {
 		}
 	}
 
-	// Carried wins over ground: "a rusty key" also exists on the ground
-	// but a carried match is resolved first — ambiguity is judged per
-	// pool, carried pool first.
-	wantRefusal(t, "get a", res, "Which one: a brass token, a bronze coin?")
+	// Held copies are not in reach for plain `get` (D4b): the
+	// no-target refusal when nothing is in reach is unchanged.
+	wantRefusal(t, "get a brass", res, RefusalNoItem)
+	wantRefusal(t, "get BRASS", res, RefusalNoItem)
+	wantRefusal(t, "take a bronze", res, RefusalNoItem)
 	wantRefusal(t, "get sword", res, RefusalNoItem)
 	wantRefusal(t, "get", res, RefusalNoItem)
+
+	// drop/sell keep carried-first (unit grain is handler-side).
+	p, ref := mustParse(t, "drop a brass", res)
+	if ref != nil || p.Item == nil || p.Item.ID != "i-1" {
+		t.Errorf("drop a brass = %+v, %v; want carried i-1", p.Item, ref)
+	}
+	p, ref = mustParse(t, "sell a bronze", res)
+	if ref != nil || p.Item == nil || p.Item.ID != "i-2" {
+		t.Errorf("sell a bronze = %+v, %v; want carried i-2", p.Item, ref)
+	}
+
+	// D4c: `all` after sell/drop sets the whole-supply qualifier and
+	// resolves the remainder as the item (carried-first).
+	p, ref = mustParse(t, "sell all brass", res)
+	if ref != nil || !p.All || p.Item == nil || p.Item.ID != "i-1" {
+		t.Errorf("sell all brass = %+v all=%v, %v; want carried i-1 with All", p.Item, p.All, ref)
+	}
+	p, ref = mustParse(t, "drop all bronze", res)
+	if ref != nil || !p.All || p.Item == nil || p.Item.ID != "i-2" {
+		t.Errorf("drop all bronze = %+v all=%v, %v; want carried i-2 with All", p.Item, p.All, ref)
+	}
+	// Same-itemtype matches collapse for `all` — N copies of one
+	// itemtype are one answer, not an ambiguity.
+	multi := fakeResolver{
+		carried: []ItemRef{
+			{ID: "i-1", Name: "a brass token", Itemtype: "brass-token"},
+			{ID: "i-2", Name: "a brass token", Itemtype: "brass-token"},
+			{ID: "i-9", Name: "a brass token", Itemtype: "brass-token"},
+		},
+		ground: []ItemRef{
+			{ID: "i-3", Name: "a brass token", Itemtype: "brass-token"},
+		},
+	}
+	p, ref = mustParse(t, "sell all brass", multi)
+	if ref != nil || !p.All || p.Item == nil || p.Item.ID != "i-1" {
+		t.Errorf("sell all multi = %+v all=%v, %v; want i-1, no ambiguity", p.Item, p.All, ref)
+	}
+	// Distinct itemtypes still refuse as ambiguous.
+	two := fakeResolver{
+		carried: []ItemRef{
+			{ID: "i-1", Name: "a brass token", Itemtype: "brass-token"},
+			{ID: "i-2", Name: "a bronze coin", Itemtype: "bronze-coin"},
+		},
+	}
+	wantRefusal(t, "sell all a", two, "Which one: a brass token, a bronze coin?")
+	// `all` is only a qualifier with an item after it.
+	wantRefusal(t, "sell all", res, RefusalNoItem)
+	wantRefusal(t, "drop all", res, RefusalNoItem)
+	// get has no `all` form (not ordered) — `all` resolves as an item word.
+	wantRefusal(t, "get all", res, RefusalNoItem)
 }
 
 func TestParseTargetResolution(t *testing.T) {
@@ -534,7 +586,7 @@ func TestParseHelpTopics(t *testing.T) {
 }
 
 func TestParseLookupCaseInsensitive(t *testing.T) {
-	for _, line := range []string{"LOOK", "LoOk", "INVENTORY", "Take a brass", "HP", "QUIT"} {
+	for _, line := range []string{"LOOK", "LoOk", "INVENTORY", "Take rusty", "HP", "QUIT"} {
 		p, ref := mustParse(t, line, sliceResolver())
 		if ref != nil {
 			t.Errorf("Parse(%q): unexpected refusal %q", line, ref.Text)

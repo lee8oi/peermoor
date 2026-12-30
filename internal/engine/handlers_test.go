@@ -2252,11 +2252,12 @@ func TestGetAndDrop(t *testing.T) {
 		t.Errorf("subject = %+v, want the item's display name", ev.Subject)
 	}
 
-	// Getting what you already carry refuses (parse resolves the pack
-	// first, §3.3) — provisional wording.
+	// D4b: a held copy is not in reach for plain `get` — the
+	// no-target refusal when nothing is in reach is unchanged
+	// (refusalCarrying's get-line is retired).
 	runLine(t, e, sink, "get brass") // slug prefix (§3.3 phrase match)
-	if got := <-sink.C(); got.Refusal != refusalCarrying {
-		t.Errorf("second get = %+v, want %q", got, refusalCarrying)
+	if got := <-sink.C(); got.Refusal != "You see no such thing." {
+		t.Errorf("second get = %+v, want %q", got, "You see no such thing.")
 	}
 
 	runLine(t, e, sink, "drop brass")

@@ -27,11 +27,16 @@ const (
 	// wording provisional.
 	refusalNotFighting = "You're not in a fight."
 	// refusalCarrying: `get` resolved an item already in the pack;
-	// wording provisional.
+	// wording provisional. D13 (2026-12-29): RETIRED for `get` — the
+	// get-line goes unused (in-reach resolution never fires it); the
+	// constant stays for the §4.13 pin list.
 	refusalCarrying = "You already carry that."
 	// refusalNotCarrying: `drop`/`sell` resolved an item the actor
 	// does not hold; wording provisional.
 	refusalNotCarrying = "You're not carrying that."
+	// refusalStackCap: D13 §5.6 — a `get` merge into a held stack at
+	// the §4.2 cap (qty 100); both copies kept, no data loss.
+	refusalStackCap = "You can't carry any more of those."
 	// refusalBrokerAbsent: the merchant-absent refusal (§3.2); the
 	// spoken merchant name follows the display name per §4.13
 	// "Spoken merchant name (re-pinned 2026-12-25)".
@@ -401,25 +406,21 @@ func (e *Engine) handleStatus(charID string, p verbs.Parsed) Outcome {
 	return Outcome{Lines: lines}
 }
 
-// handleInventory renders the §5.7 inventory line: the actor's pack
-// grouped by itemtype, in pack (state) order.
+// handleInventory renders the §5.7 inventory line: one entry per held
+// record in pack (state) order — a stack record shows its qty as
+// (xN); non-stackable duplicates list unaggregated (one (x1) entry
+// each, D13 §5.7 verify — multi-copy packs are official).
 func (e *Engine) handleInventory(charID string, p verbs.Parsed) Outcome {
 	c, out := e.requireActor(charID)
 	if c == nil {
 		return out
 	}
 	var stacks []render.Stack
-	index := map[string]int{}
 	for _, it := range e.st.Items {
 		if it.Holder != charID {
 			continue
 		}
-		if i, ok := index[it.Itemtype]; ok {
-			stacks[i].Count++
-			continue
-		}
-		index[it.Itemtype] = len(stacks)
-		stacks = append(stacks, render.Stack{Name: e.itemName(it.Itemtype), Count: 1})
+		stacks = append(stacks, render.Stack{Name: e.itemName(it.Itemtype), Count: qtyOf(&it)})
 	}
 	return Outcome{Lines: []string{render.InventoryLine(stacks)}}
 }
@@ -1593,11 +1594,46 @@ func (e *Engine) handleGet(charID string, p verbs.Parsed) Outcome {
 	if it == nil {
 		return Outcome{Refusal: verbs.RefusalNoItem}
 	}
+	// D4b: the parser resolves `get` against the ground only — a held
+	// copy never blocks resolution and refusalCarrying is retired for
+	// get (§3.2). A held item here is a defensive direct call: nothing
+	// in reach to pick up (the no-target refusal).
 	if it.Holder == charID {
-		return Outcome{Refusal: refusalCarrying}
+		return Outcome{Refusal: verbs.RefusalNoItem}
 	}
 	if it.Holder != "" {
+		// Held by someone else, or inside a container (use the
+		// from-form). Not the actor's pack.
 		return Outcome{Refusal: refusalNotCarrying}
+	}
+	// Ground copy: stackable → MERGE into the held stack before any
+	// refusal (§3.3 parenthetical); non-stackable → the incoming
+	// record becomes a new pack record (copies addable, D4b).
+	if e.stackable(it) {
+		if held := e.findHeldStack(charID, it.Itemtype); held != nil {
+			if qtyOf(held)+qtyOf(it) > 100 {
+				return Outcome{Refusal: refusalStackCap} // both copies kept
+			}
+			// Copy the subject before DeleteFunc: compaction may
+			// move the held record under the live pointer.
+			subject := e.itemRef(*held)
+			mergedType := held.Itemtype
+			setQty(held, qtyOf(held)+qtyOf(it))
+			e.st.Items = slices.DeleteFunc(e.st.Items, func(x store.Item) bool {
+				return x.ID == it.ID
+			})
+			out = Outcome{Events: []event.Event{{
+				Type:    event.TypeItemAcquired,
+				Actor:   refOf(c),
+				Subject: subject,
+				Room:    c.Room,
+				Data:    map[string]any{"itemtype": mergedType, "cause": "picked_up"},
+			}}}
+			qevs, qdirty := e.questFirePack(c)
+			out.Events = append(out.Events, qevs...)
+			out.Dirty = qdirty
+			return out
+		}
 	}
 	it.Holder = charID
 	it.Room = ""
@@ -1643,6 +1679,24 @@ func (e *Engine) getFromContainer(c *store.Character, text string) Outcome {
 			return Outcome{Refusal: iref}
 		}
 		return Outcome{Refusal: fmt.Sprintf(refusalNotInContFmt, stripArticle(e.itemName(cont.Itemtype)))}
+	}
+	// D13 merge on entry: an eligible copy entering a held stack
+	// increments qty and removes the incoming record (§4.2); cap 100.
+	if e.stackable(item) {
+		if held := e.findHeldStack(c.ID, item.Itemtype); held != nil {
+			if qtyOf(held)+qtyOf(item) > 100 {
+				return Outcome{Refusal: refusalStackCap} // both copies kept
+			}
+			setQty(held, qtyOf(held)+qtyOf(item))
+			e.st.Items = slices.DeleteFunc(e.st.Items, func(x store.Item) bool {
+				return x.ID == item.ID
+			})
+			out := Outcome{Dirty: true}
+			qevs, qdirty := e.questFirePack(c)
+			out.Events = append(out.Events, qevs...)
+			out.Dirty = out.Dirty || qdirty
+			return out
+		}
 	}
 	item.Holder = c.ID
 	item.Room = ""
@@ -1706,8 +1760,16 @@ func (e *Engine) handlePut(charID string, p verbs.Parsed) Outcome {
 	if len(e.contentsOf(cont.ID)) >= itype.Capacity {
 		return Outcome{Refusal: fmt.Sprintf(refusalFullFmt, stripArticle(e.itemName(cont.Itemtype)))}
 	}
-	item.Holder = cont.ID
-	item.Room = ""
+	// D13 unit grain: `put` moves ONE unit per command — a stack
+	// splits (qty ± 1; qty 1 → record moved as today).
+	if q := qtyOf(item); q > 1 {
+		setQty(item, q-1)
+		unit := store.Item{ID: e.newItemID(), Itemtype: item.Itemtype, Holder: cont.ID}
+		e.st.Items = append(e.st.Items, unit)
+	} else {
+		item.Holder = cont.ID
+		item.Room = ""
+	}
 	out = Outcome{Dirty: true} // silent success (§5.7)
 	// Q2b §9.2: drain-phase pack mutation — re-check acquire steps.
 	qevs, qdirty := e.questFirePack(c)
@@ -1717,7 +1779,11 @@ func (e *Engine) handlePut(charID string, p verbs.Parsed) Outcome {
 }
 
 // handleDrop puts a carried item on the room's ground and emits
-// item.dropped (room audience, §2.4).
+// item.dropped (room audience, §2.4). D13 unit grain: one unit per
+// command (qty ± 1; qty 1 → record moved as today). D4c `drop all`:
+// the whole pack supply moves as-is — a stack lands as one ground
+// record (qty N), N non-stackable records land as N records (one
+// item.dropped per record moved).
 func (e *Engine) handleDrop(charID string, p verbs.Parsed) Outcome {
 	c, out := e.requireActor(charID)
 	if c == nil {
@@ -1726,12 +1792,28 @@ func (e *Engine) handleDrop(charID string, p verbs.Parsed) Outcome {
 	if p.Item == nil {
 		return Outcome{Refusal: verbs.RefusalNoItem}
 	}
+	if p.All {
+		return e.dropAll(c, p.Item.Itemtype)
+	}
 	it := e.itemByID(p.Item.ID)
 	if it == nil {
 		return Outcome{Refusal: verbs.RefusalNoItem}
 	}
 	if it.Holder != charID {
 		return Outcome{Refusal: refusalNotCarrying}
+	}
+	if q := qtyOf(it); q > 1 {
+		// Split one unit to the ground; the held stack shrinks.
+		setQty(it, q-1)
+		unit := store.Item{ID: e.newItemID(), Itemtype: it.Itemtype, Room: c.Room}
+		e.st.Items = append(e.st.Items, unit)
+		return Outcome{Events: []event.Event{{
+			Type:    event.TypeItemDropped,
+			Actor:   refOf(c),
+			Subject: e.itemRef(unit),
+			Room:    c.Room,
+			Data:    map[string]any{"itemtype": unit.Itemtype},
+		}}}
 	}
 	it.Holder = ""
 	it.Room = c.Room
@@ -1742,6 +1824,35 @@ func (e *Engine) handleDrop(charID string, p verbs.Parsed) Outcome {
 		Room:    c.Room,
 		Data:    map[string]any{"itemtype": it.Itemtype},
 	}}}
+}
+
+// dropAll runs D4c `drop all <item>`: every held record of the
+// itemtype moves to the room's ground as-is (no merge on drop —
+// merge-on-entry stays get/buy into a held stack). Zero held copies →
+// the standard not-held refusal.
+func (e *Engine) dropAll(c *store.Character, itemtype string) Outcome {
+	var evs []event.Event
+	// Pointers stay valid: no append/realloc during the loop, only
+	// field writes on existing records.
+	for i := range e.st.Items {
+		it := &e.st.Items[i]
+		if it.Holder != c.ID || it.Itemtype != itemtype {
+			continue
+		}
+		it.Holder = ""
+		it.Room = c.Room
+		evs = append(evs, event.Event{
+			Type:    event.TypeItemDropped,
+			Actor:   refOf(c),
+			Subject: e.itemRef(*it),
+			Room:    c.Room,
+			Data:    map[string]any{"itemtype": it.Itemtype},
+		})
+	}
+	if len(evs) == 0 {
+		return Outcome{Refusal: refusalNotCarrying}
+	}
+	return Outcome{Events: evs}
 }
 
 // handleUse consumes a D6a §4.15.4 consumable from the pack: the
@@ -1801,6 +1912,13 @@ func (e *Engine) handleUse(charID string, p verbs.Parsed) Outcome {
 		}
 		// at 0 the instance is spent and removed (§4.15.6) — no
 		// zero-charge item lingers.
+	} else if q := qtyOf(held); q > 1 {
+		// D13 D4a: stacked consumable use consumes ONE unit —
+		// effect already applied once above; qty − 1, record stays
+		// while qty > 1. Charged items are hard-barred non-stackable
+		// (D2), so charges grain is untouched.
+		setQty(held, q-1)
+		spend = false
 	}
 	if spend {
 		e.st.Items = slices.DeleteFunc(e.st.Items, func(it store.Item) bool {
@@ -1931,6 +2049,9 @@ func (e *Engine) handleSell(charID string, p verbs.Parsed) Outcome {
 	if p.Item == nil {
 		return Outcome{Refusal: verbs.RefusalNoItem}
 	}
+	if p.All {
+		return e.sellAll(c, p.Item.Itemtype)
+	}
 	idx := e.itemIndex(p.Item.ID)
 	if idx < 0 {
 		return Outcome{Refusal: verbs.RefusalNoItem}
@@ -1940,7 +2061,16 @@ func (e *Engine) handleSell(charID string, p verbs.Parsed) Outcome {
 		return Outcome{Refusal: refusalNotCarrying}
 	}
 	price := e.itemValue(it.Itemtype)
-	e.st.Items = append(e.st.Items[:idx], e.st.Items[idx+1:]...)
+	// D13 unit grain: `sell` moves ONE unit per command — a stack
+	// shrinks (qty ± 1; qty 1 → record removed as today). The
+	// transaction stays quantity 1 (Q3a buy pin is buy-only; sell
+	// unit grain is D4).
+	if q := qtyOf(&it); q > 1 {
+		setQty(&it, q-1)
+		e.st.Items[idx] = it // write the decremented stack back
+	} else {
+		e.st.Items = append(e.st.Items[:idx], e.st.Items[idx+1:]...)
+	}
 	c.Marks += price
 	out = Outcome{Events: []event.Event{{
 		Type:  event.TypeShopTransaction,
@@ -1954,6 +2084,49 @@ func (e *Engine) handleSell(charID string, p verbs.Parsed) Outcome {
 		},
 	}}}
 	// Q2b §9.2: drain-phase pack mutation — re-check acquire steps.
+	qevs, qdirty := e.questFirePack(c)
+	out.Events = append(out.Events, qevs...)
+	out.Dirty = qdirty
+	return out
+}
+
+// sellAll runs D4c `sell all <item>`: the whole pack supply of the
+// itemtype sells in ONE shop.transaction with quantity = total units
+// (stack = full qty; all non-stackable records too) and price =
+// value × total. Zero held copies → the standard not-held refusal.
+// First transaction with quantity > 1 — the buy Q3a pin (quantity 1)
+// is buy-only and untouched.
+func (e *Engine) sellAll(c *store.Character, itemtype string) Outcome {
+	var held []store.Item
+	for _, it := range e.st.Items {
+		if it.Holder == c.ID && it.Itemtype == itemtype {
+			held = append(held, it)
+		}
+	}
+	if len(held) == 0 {
+		return Outcome{Refusal: refusalNotCarrying}
+	}
+	units := 0
+	for i := range held {
+		units += qtyOf(&held[i])
+	}
+	unitPrice := e.itemValue(itemtype)
+	total := unitPrice * units
+	e.st.Items = slices.DeleteFunc(e.st.Items, func(it store.Item) bool {
+		return it.Holder == c.ID && it.Itemtype == itemtype
+	})
+	c.Marks += total
+	out := Outcome{Events: []event.Event{{
+		Type:  event.TypeShopTransaction,
+		Actor: refOf(c),
+		Room:  c.Room,
+		Data: map[string]any{
+			"itemtype":  itemtype,
+			"quantity":  units,
+			"price":     total,
+			"direction": "sell",
+		},
+	}}}
 	qevs, qdirty := e.questFirePack(c)
 	out.Events = append(out.Events, qevs...)
 	out.Dirty = qdirty
@@ -2028,9 +2201,20 @@ func (e *Engine) buyFromBroker(charID, slug string) Outcome {
 		return Outcome{Refusal: refusalNoMarks}
 	}
 	c.Marks -= price
-	e.st.Items = append(e.st.Items, store.Item{
-		ID: e.newItemID(), Itemtype: it.ID, Holder: charID,
-	})
+	// One instance per command (Q3a pin — instance creation, not
+	// state records): a stackable copy then merges into a held stack
+	// when one exists and is under the cap; at the cap the bought
+	// copy stays a second record (no data loss). shop.transaction
+	// quantity stays 1 for buy (handleBuy composes it).
+	newIt := store.Item{ID: e.newItemID(), Itemtype: it.ID, Holder: charID}
+	if it.Stackable && it.Behaviour != "container" && it.Behaviour != "charged" {
+		if held := e.findHeldStack(charID, it.ID); held != nil && qtyOf(held) < 100 {
+			setQty(held, qtyOf(held)+1)
+			qevs, qdirty := e.questFirePack(c)
+			return Outcome{Events: qevs, Dirty: qdirty}
+		}
+	}
+	e.st.Items = append(e.st.Items, newIt)
 	// Q2b §9.2: drain-phase pack mutation — re-check acquire steps.
 	qevs, qdirty := e.questFirePack(c)
 	return Outcome{Events: qevs, Dirty: qdirty}
@@ -2594,6 +2778,51 @@ func chargesOf(it *store.Item, itype *content.Itemtype) int {
 		return it.Charges
 	}
 	return itype.Charges
+}
+
+// qtyOf reads a D13 §4.2 stack count: absent/0 = 1 (existing files
+// decode unchanged; values ≤ 1 normalise to 1 on read). The stored
+// field keeps values > 1 only — qty 1 is written absent (omitempty).
+func qtyOf(it *store.Item) int {
+	if it.Qty < 1 {
+		return 1
+	}
+	return it.Qty
+}
+
+// setQty writes a stack count back, normalising 1 to absent so the
+// state file keeps the v1 shape for singletons (§4.2: absent = 1).
+func setQty(it *store.Item, n int) {
+	if n <= 1 {
+		it.Qty = 0
+		return
+	}
+	it.Qty = n
+}
+
+// stackable reports whether an item's itemtype may stack (D13a §7.4):
+// the content `stackable` flag. Validation hard-bars true on
+// container/charged (§7.5 rule 10); the behaviour re-check here is
+// defensive for hand-built test worlds — those never merge.
+func (e *Engine) stackable(it *store.Item) bool {
+	itype := e.itemtypeByID(it.Itemtype)
+	if itype == nil || !itype.Stackable {
+		return false
+	}
+	return itype.Behaviour != "container" && itype.Behaviour != "charged"
+}
+
+// findHeldStack returns the actor's held stack record of the given
+// itemtype (stackable types only — at most one per pack under the
+// merge invariant; nil when none).
+func (e *Engine) findHeldStack(charID, itemtype string) *store.Item {
+	for i := range e.st.Items {
+		it := &e.st.Items[i]
+		if it.Holder == charID && it.Itemtype == itemtype && e.stackable(it) {
+			return it
+		}
+	}
+	return nil
 }
 
 // stripArticle renders the §4.15.5 <name> (D6c fold-in): the display

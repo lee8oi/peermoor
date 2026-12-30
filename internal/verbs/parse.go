@@ -119,6 +119,13 @@ type Parsed struct {
 	Item   *ItemRef   // item shape: the resolved item
 	Target *TargetRef // target shape: the resolved character or self
 	Posed  bool       // semipose shorthand `;`: emote.performed posed (§3.8)
+	// All is the D4c `all` qualifier on `sell`/`drop` (grammar
+	// extension of the existing verbs — 0 new verbs): true when the
+	// first word of the item argument was `all` (case-insensitive),
+	// meaning the whole pack supply of the resolved itemtype. Item
+	// holds one resolved copy for itemtype identification; the
+	// handler collects the rest. Absent/false on every other parse.
+	All bool
 }
 
 // shortDirections maps the n/s/e/w aliases of `go` to full directions.
@@ -288,6 +295,40 @@ func (r *Registry) Parse(line string, res Resolver) (Parsed, *Refusal) {
 		if v.Name == "get" && strings.Contains(strings.ToLower(rest), " from ") {
 			return Parsed{Verb: v, Text: rest}, nil
 		}
+		// D4c (owner gate 2): `sell all <item>` / `drop all <item>` —
+		// the first word `all` (exact, case-insensitive) is the
+		// whole-supply qualifier; the remainder resolves as the item.
+		// Grammar extension of the existing verbs, not a new verb.
+		// Same-itemtype matches collapse (the qualifier targets one
+		// itemtype's whole supply); several distinct itemtypes refuse
+		// as ambiguous.
+		if v.Name == "sell" || v.Name == "drop" {
+			if head, more, ok := strings.Cut(rest, " "); ok && strings.EqualFold(head, "all") {
+				more = strings.TrimSpace(more)
+				if more == "" {
+					return Parsed{}, &Refusal{Text: RefusalNoItem}
+				}
+				item, ref := resolveItemAll(more, res)
+				if ref != nil {
+					return Parsed{}, ref
+				}
+				return Parsed{Verb: v, Item: item, All: true}, nil
+			}
+		}
+		// D4b: `get` resolves an in-reach (ground) copy unconditionally
+		// — a held copy never blocks resolution (§3.2). The carried
+		// pool is not consulted for plain `get`; the from-form above
+		// resolves inside the container instead.
+		if v.Name == "get" {
+			if res == nil {
+				return Parsed{}, &Refusal{Text: RefusalNoItem}
+			}
+			item, ref := resolveItemFrom(rest, res.Ground())
+			if ref != nil {
+				return Parsed{}, ref
+			}
+			return Parsed{Verb: v, Item: item}, nil
+		}
 		item, ref := resolveItem(rest, res)
 		if ref != nil {
 			return Parsed{}, ref
@@ -339,8 +380,17 @@ func resolveItem(arg string, res Resolver) (*ItemRef, *Refusal) {
 	if res == nil {
 		return nil, &Refusal{Text: RefusalNoItem}
 	}
+	return resolveItemFrom(arg, res.Carried(), res.Ground())
+}
+
+// resolveItemFrom matches arg against the given pools in order (the
+// §3.3 shape with the pool list supplied by the caller — `get` passes
+// ground only, D4b). A unique match wins; several matches in one pool
+// refuse naming them; an empty pool of matches falls through to the
+// next; no pool matches → RefusalNoItem.
+func resolveItemFrom(arg string, pools ...[]ItemRef) (*ItemRef, *Refusal) {
 	low := strings.ToLower(arg)
-	for _, pool := range [][]ItemRef{res.Carried(), res.Ground()} {
+	for _, pool := range pools {
 		var matches []ItemRef
 		for _, it := range pool {
 			if strings.HasPrefix(strings.ToLower(it.Name), low) ||
@@ -359,6 +409,41 @@ func resolveItem(arg string, res Resolver) (*ItemRef, *Refusal) {
 		}
 	}
 	return nil, &Refusal{Text: RefusalNoItem}
+}
+
+// resolveItemAll matches arg for the D4c `all` qualifier (sell/drop):
+// carried first, then ground, collapsing same-itemtype matches — the
+// whole-supply command targets one itemtype, so N copies of it are
+// one answer, not an ambiguity. Several distinct itemtypes refuse
+// naming them; no match anywhere → RefusalNoItem.
+func resolveItemAll(arg string, res Resolver) (*ItemRef, *Refusal) {
+	if res == nil {
+		return nil, &Refusal{Text: RefusalNoItem}
+	}
+	low := strings.ToLower(arg)
+	seen := map[string]bool{}
+	var reps []ItemRef // one representative per itemtype, carried first
+	for _, pool := range [][]ItemRef{res.Carried(), res.Ground()} {
+		for _, it := range pool {
+			if seen[it.Itemtype] {
+				continue
+			}
+			if strings.HasPrefix(strings.ToLower(it.Name), low) ||
+				strings.HasPrefix(strings.ToLower(it.Itemtype), low) {
+				seen[it.Itemtype] = true
+				reps = append(reps, it)
+			}
+		}
+	}
+	switch len(reps) {
+	case 0:
+		return nil, &Refusal{Text: RefusalNoItem}
+	case 1:
+		m := reps[0]
+		return &m, nil
+	default:
+		return nil, ambiguous(reps, func(it ItemRef) string { return it.Name })
+	}
 }
 
 // resolveTarget matches arg against the characters in the room, or

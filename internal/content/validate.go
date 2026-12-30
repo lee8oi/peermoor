@@ -218,6 +218,15 @@ func ruleItemBehaviour(w *World) []error {
 		} else if it.Charges != 0 {
 			errs = append(errs, fmt.Errorf("itemtype %q: charges only on a charged item", it.ID))
 		}
+		// Stacking (D13a §7.5 rule 10): stackable, when present, is
+		// a bool (Go: the field is always typed; JSON absent =
+		// false). stackable: true on a container or charged itemtype
+		// is an error — per-instance identity/charges must never
+		// merge (hard-bar, designer call, owner-gated D2). Absent or
+		// false on any behaviour is valid.
+		if it.Stackable && (it.Behaviour == "container" || it.Behaviour == "charged") {
+			errs = append(errs, fmt.Errorf("itemtype %q: stackable not allowed on a %s itemtype", it.ID, it.Behaviour))
+		}
 		// effect/amount ride a consumable or a charged item (D6c
 		// reuses the D6a pair — no new effect names).
 		if it.Behaviour != "consumable" && it.Behaviour != "charged" {

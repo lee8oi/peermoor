@@ -49,15 +49,17 @@ func stepCount(s content.QuestStep) int {
 	return 1
 }
 
-// holdCount is the live acquire predicate: instances of itemtype
-// held directly by charID (§4.2 pack = items whose holder is the
-// character). The pack is the truth — there is no stored acquire
-// counter (§9.2).
+// holdCount is the live acquire predicate: units of itemtype held
+// directly by charID (§4.2 pack = items whose holder is the
+// character). D13: a stack counts as its quantity — a stack of 5
+// satisfies count 5 (§9.2 reads quantity-friendly; no §9 change).
+// The pack is the truth — there is no stored acquire counter (§9.2).
 func (e *Engine) holdCount(charID, itemtype string) int {
 	n := 0
-	for _, it := range e.st.Items {
+	for i := range e.st.Items {
+		it := &e.st.Items[i]
 		if it.Holder == charID && it.Itemtype == itemtype {
-			n++
+			n += qtyOf(it)
 		}
 	}
 	return n

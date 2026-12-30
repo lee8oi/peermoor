@@ -245,6 +245,12 @@ type Item struct {
 	// rather than stored at 0, so the read falls back to the
 	// itemtype's charges. Ignored on any other item.
 	Charges int `json:"charges,omitempty"`
+	// Qty is the D13 §4.2 stack count (2026-12-29): absent = 1
+	// (existing files decode unchanged; additive, v1 unchanged). A
+	// pack entry with qty > 1 is that copy's carried supply; the
+	// inventory line shows it in the §5.7 (xN) format. Values ≤ 1
+	// are stored absent (omitempty) — the read normalises 0 to 1.
+	Qty int `json:"qty,omitempty"`
 }
 
 // Notice is a looking-glass entry (§4.2, §7.7): state, never content.

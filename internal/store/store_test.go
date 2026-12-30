@@ -711,6 +711,49 @@ func TestStateMailJSON(t *testing.T) {
 	}
 }
 
+// D13 §4.2: qty is an additive omitempty item field — absent = 1
+// (old state files decode unchanged), a stack round-trips its count,
+// and a singleton never writes the key (v1 shape unchanged).
+func TestStateItemQtyJSON(t *testing.T) {
+	// Old state: an item record with no qty key decodes with Qty 0
+	// (the engine's qtyOf reads 0/absent as 1).
+	old, err := decodeState([]byte(`{"version":1,"next_seq":1,"tick":0,` +
+		`"accounts":{},"characters":{},"notices":[],` +
+		`"items":[{"id":"i_1","itemtype":"brass-token","holder":"ch_aaa"}]}`))
+	if err != nil {
+		t.Fatalf("old state decode: %v", err)
+	}
+	if len(old.Items) != 1 || old.Items[0].Qty != 0 {
+		t.Errorf("old item qty = %+v, want absent (0 → reads as 1)", old.Items)
+	}
+
+	// Round trip: a stack of 7 keeps qty; a singleton omits the key.
+	in := State{
+		Version: Version,
+		Items: []Item{
+			{ID: "i_stack", Itemtype: "brass-token", Holder: "ch_aaa", Qty: 7},
+			{ID: "i_one", Itemtype: "brass-token", Holder: "ch_aaa"},
+		},
+	}
+	b, err := json.Marshal(&in)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if !strings.Contains(string(b), `"qty":7`) {
+		t.Errorf("stack qty missing from JSON: %s", b)
+	}
+	if strings.Contains(string(b), `"qty":1`) || strings.Contains(string(b), `"qty":0`) {
+		t.Errorf("singleton must omit qty (v1 shape): %s", b)
+	}
+	var back State
+	if err := json.Unmarshal(b, &back); err != nil {
+		t.Fatalf("round-trip decode: %v", err)
+	}
+	if len(back.Items) != 2 || back.Items[0].Qty != 7 || back.Items[1].Qty != 0 {
+		t.Errorf("round-trip items = %+v, want qty 7 and absent", back.Items)
+	}
+}
+
 // D11a §4.2: MailAtCap counts only the recipient's own records — 49
 // is below the cap, 50 is at it, another recipient is unaffected.
 func TestMailAtCap(t *testing.T) {
