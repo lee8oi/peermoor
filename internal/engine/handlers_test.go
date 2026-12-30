@@ -224,9 +224,8 @@ func TestStatusInventoryWhoHelpLines(t *testing.T) {
 
 	runLine(t, e, sink, "status")
 	want := "alice — level 2, HP 25/30, XP 25/40 — 7 marks"
-	wantHunger := "Hunger: 100/100 · Thirst: 100/100"
-	if got := <-sink.C(); len(got.Lines) != 2 || got.Lines[0] != want || got.Lines[1] != wantHunger {
-		t.Errorf("status = %+v, want %q then %q", got, want, wantHunger)
+	if got := <-sink.C(); len(got.Lines) != 1 || got.Lines[0] != want {
+		t.Errorf("status = %+v, want %q (one line; Hunger/Thirst hidden)", got, want)
 	}
 
 	runLine(t, e, sink, "help")

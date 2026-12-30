@@ -386,16 +386,19 @@ func statusOf(c *store.Character) render.Status {
 }
 
 // handleStatus renders the §5.7 status lines from the live
-// character: the level line, then the D6a hunger/thirst counters.
+// character: the level line, then — only while the hunger clock is
+// enabled — the D6a hunger/thirst counters (D2: hidden while
+// hungerClockEnabled is false; status ends at the level line).
 func (e *Engine) handleStatus(charID string, p verbs.Parsed) Outcome {
 	c, out := e.requireActor(charID)
 	if c == nil {
 		return out
 	}
-	return Outcome{Lines: []string{
-		render.StatusLine(statusOf(c)),
-		render.HungerLine(c.Hunger, c.Thirst),
-	}}
+	lines := []string{render.StatusLine(statusOf(c))}
+	if hungerClockEnabled {
+		lines = append(lines, render.HungerLine(c.Hunger, c.Thirst))
+	}
+	return Outcome{Lines: lines}
 }
 
 // handleInventory renders the §5.7 inventory line: the actor's pack

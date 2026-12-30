@@ -2,10 +2,12 @@ package engine
 
 import "testing"
 
-// D6a §4.15.4: the hunger clock — decrement only on Tick%600==0,
-// floors at 0, hp drains while a counter is empty (floor 1), NPCs
-// and the dead are never ticked, and the phase emits no event.
-func TestHungerClock(t *testing.T) {
+// D13 disable (hungerClockEnabled=false): the hunger phase never runs
+// in Step — counters and hp are unchanged across clock periods and no
+// event is emitted. These disabled assertions are the re-enable
+// tripwire: flipping the flag fails here until the enabled-path
+// assertions are restored (card D5, design/peermoor/hunger-thirst-disable.md).
+func TestHungerClockDisabled(t *testing.T) {
 	e := newTestEngine(92)
 	sink := NewSink(4)
 	e.Subscribe("ch_aaa", sink)
@@ -17,43 +19,32 @@ func TestHungerClock(t *testing.T) {
 	tramp := e.st.Characters["npc-tramp"]
 	vic := e.st.Characters["ch_vic"]
 
-	// Not due: no change at 599.
+	// Clock period 600: counters and hp all unchanged.
 	alice.Hunger, alice.Thirst, alice.HP = 50, 50, 25
 	e.st.Tick = 599
 	if err := e.Step(); err != nil {
 		t.Fatal(err)
 	}
 	if alice.Hunger != 50 || alice.Thirst != 50 || alice.HP != 25 {
-		t.Fatalf("tick 599: %d/%d/%d, want 50/50/25 (not due)", alice.Hunger, alice.Thirst, alice.HP)
+		t.Fatalf("tick 599: %d/%d/%d, want 50/50/25", alice.Hunger, alice.Thirst, alice.HP)
 	}
-
-	// Due at 600: both counters −1, hp untouched while non-empty.
 	e.st.Tick = 600
 	if err := e.Step(); err != nil {
 		t.Fatal(err)
 	}
-	if alice.Hunger != 49 || alice.Thirst != 49 || alice.HP != 25 {
-		t.Errorf("tick 600: %d/%d/%d, want 49/49/25", alice.Hunger, alice.Thirst, alice.HP)
+	if alice.Hunger != 50 || alice.Thirst != 50 || alice.HP != 25 {
+		t.Errorf("tick 600: %d/%d/%d, want 50/50/25 (clock disabled)", alice.Hunger, alice.Thirst, alice.HP)
 	}
 
-	// Entering 0: both counters hit 0 and hp drops once (not twice).
-	alice.Hunger, alice.Thirst, alice.HP = 1, 1, 25
+	// Clock period 1200 from a starving state: no counter change and
+	// no starvation hp-drain.
+	alice.Hunger, alice.Thirst, alice.HP = 0, 0, 25
 	e.st.Tick = 1200
 	if err := e.Step(); err != nil {
 		t.Fatal(err)
 	}
-	if alice.Hunger != 0 || alice.Thirst != 0 || alice.HP != 24 {
-		t.Errorf("tick 1200: %d/%d/%d, want 0/0/24 (one hp drop for both empty)", alice.Hunger, alice.Thirst, alice.HP)
-	}
-
-	// Starvation floors at 1 hp and stays silent.
-	alice.HP = 1
-	e.st.Tick = 1800
-	if err := e.Step(); err != nil {
-		t.Fatal(err)
-	}
-	if alice.HP != 1 || alice.Hunger != 0 {
-		t.Errorf("tick 1800: hp %d hunger %d, want hp floor 1", alice.HP, alice.Hunger)
+	if alice.Hunger != 0 || alice.Thirst != 0 || alice.HP != 25 {
+		t.Errorf("tick 1200: %d/%d/%d, want 0/0/25 (no starvation drain)", alice.Hunger, alice.Thirst, alice.HP)
 	}
 
 	// A dead player is not ticked (RespawnAt keeps vic dead).

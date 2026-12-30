@@ -611,10 +611,14 @@ func (e *Engine) Step() error {
 
 	// 3d. hunger (D6a §4.15.4): player counters on the 600-tick
 	// cadence — after voice, before patrol; no event, but a change
-	// marks the tick dirty so the save keeps it.
-	evs, d = e.hungerPhase()
-	tickEvents = append(tickEvents, evs...)
-	dirty = dirty || d
+	// marks the tick dirty so the save keeps it. Disabled 2026-12-29
+	// (§4.15.4 item 7): while hungerClockEnabled is false the phase
+	// does not run — no decrements, no starvation hp-drain.
+	if hungerClockEnabled {
+		evs, d = e.hungerPhase()
+		tickEvents = append(tickEvents, evs...)
+		dirty = dirty || d
+	}
 
 	// 3b. patrol (§4.15.2): scheduled charts step one room per 100
 	// ticks — after the rounds and respawns (a chart that died this

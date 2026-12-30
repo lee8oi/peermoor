@@ -2,6 +2,13 @@ package engine
 
 import "github.com/lee8oi/peermoor/internal/event"
 
+// hungerClockEnabled gates the entire hunger phase in Step (D1,
+// design/peermoor/hunger-thirst-disable.md): while false no counter
+// decrements and no starvation hp-drain runs; status also hides the
+// Hunger/Thirst line (D2). Re-enable = flip to true, restore the §5.7
+// line gate and the enabled-path clock tests (checklist: card D5).
+const hungerClockEnabled = false
+
 // hungerPhase walks the D6a §4.15.4 clock: on ticks where
 // Tick%600 == 0 every living player character (chartype "") loses
 // 1 hunger and 1 thirst, floored at 0; while either counter is 0 the
