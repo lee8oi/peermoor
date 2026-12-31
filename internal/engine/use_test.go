@@ -329,3 +329,36 @@ func TestShippedKeepaliveUse(t *testing.T) {
 		t.Error("refused use must keep the item")
 	}
 }
+
+// Owner direction 2026-12-30: the SHIPPED keepalive is stackable —
+// a stacked use consumes one unit (qty N → N−1), effect once, record
+// stays while qty > 1 (D13 D4a grain; generic coverage in
+// TestStackUseOneUnit — this pins the shipped content flag wiring).
+func TestShippedKeepaliveStackedUse(t *testing.T) {
+	world := shippedWorld(t)
+
+	e := newTestEngine(130)
+	e.world = world
+	sink := NewSink(8)
+	e.Subscribe("ch_aaa", sink)
+	defer func() {
+		e.Unsubscribe(sink)
+		sink.Close()
+	}()
+	alice := e.st.Characters["ch_aaa"]
+
+	e.st.Items = append(e.st.Items, store.Item{ID: "i_ka", Itemtype: "keepalive", Holder: "ch_aaa", Qty: 3})
+	alice.HP = 20
+	runLine(t, e, sink, "use keepalive")
+	ev := firstEvent(t, sink)
+	if ev.Type != event.TypeItemUsed || ev.Data["itemtype"] != "keepalive" ||
+		ev.Data["effect"] != "hp" || ev.Data["amount"] != 10 {
+		t.Errorf("event = %+v, want item.used {keepalive hp 10}", ev)
+	}
+	if alice.HP != 30 {
+		t.Errorf("hp = %d, want 30 (20 + 10)", alice.HP)
+	}
+	if it := e.itemByID("i_ka"); it == nil || it.Qty != 2 {
+		t.Errorf("stack after use = %+v, want qty 2 (one unit consumed)", it)
+	}
+}

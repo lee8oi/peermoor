@@ -47,8 +47,8 @@ func collect(sink *Sink) []Item {
 func TestDefaultHandlersCoverEverySliceVerb(t *testing.T) {
 	e := newTestEngine(1)
 	h := DefaultHandlers(e)
-	if len(h) != 40 {
-		t.Fatalf("DefaultHandlers has %d entries, want 40", len(h))
+	if len(h) != 41 {
+		t.Fatalf("DefaultHandlers has %d entries, want 41", len(h))
 	}
 	for _, v := range verbs.Default.Verbs() {
 		if h[v.Name] == nil {
@@ -56,8 +56,8 @@ func TestDefaultHandlersCoverEverySliceVerb(t *testing.T) {
 		}
 	}
 	// New installs the full map — the engine is born wired (§4.6).
-	if len(e.handlers) != 40 {
-		t.Errorf("New installed %d handlers, want 40", len(e.handlers))
+	if len(e.handlers) != 41 {
+		t.Errorf("New installed %d handlers, want 41", len(e.handlers))
 	}
 }
 
@@ -1293,7 +1293,7 @@ func TestChannelResolveAndListOrder(t *testing.T) {
 // rejoining a locked channel gets the already refusal, not the lock.
 // Existing members keep speak and leave on a locked channel; an
 // unlocked channel joins normally. No verb/event count moves (the
-// 40/30 pins live in the registry and event tests).
+// 41/30 pins live in the registry and event tests).
 func TestChannelJoinLocked(t *testing.T) {
 	e := newTestEngine(67)
 	e.world.Channels = []content.Channel{
@@ -2077,6 +2077,117 @@ func TestAttackResolvesViaSdesc(t *testing.T) {
 	}
 }
 
+// §3.3 article-strip (live-test 2026-12-30): the handler-side twins
+// whisper, page and mail-send share resolveTarget's two-branch name
+// match — raw CI prefix OR article-normalized prefix — so an
+// article-less first word resolves a chartype display name. Rendered
+// Ref names and the ambiguity list keep their listed (article-carrying)
+// forms; ignore stays an exact EqualFold match and attack inherits the
+// rule end to end.
+func TestArticleStripNameMatch(t *testing.T) {
+	e := newTestEngine(74)
+	e.st.Characters["ch_cage"] = &store.Character{
+		ID: "ch_cage", Name: "a cage hand", Room: "exchange", HP: 10, MaxHP: 10, Level: 1,
+	}
+	alice := NewSink(16)
+	e.Subscribe("ch_aaa", alice)
+	defer func() {
+		e.Unsubscribe(alice)
+		alice.Close()
+	}()
+	e.Connect("ch_aaa")
+
+	// Whisper (room-local): the article-less first word, the bare
+	// article word (raw, kept verbatim) and the name minus its own
+	// article all resolve; the event's Ref name keeps the article.
+	for _, tc := range []struct{ line, id, name string }{
+		{"whisper cage hi", "ch_cage", "a cage hand"},     // normalized
+		{"whisper the hi", "npc-factor", "the broker"},    // raw
+		{"whisper broker hi", "npc-factor", "the broker"}, // name article strips
+	} {
+		runLine(t, e, alice, tc.line)
+		ev := firstEvent(t, alice)
+		if ev.Type != event.TypeChatWhispered || ev.Subject.ID != tc.id ||
+			ev.Subject.Name != tc.name {
+			t.Errorf("%q → event %+v, want chat.whispered on %s (%s)",
+				tc.line, ev, tc.id, tc.name)
+		}
+	}
+	// Bare `a` still refuses with the listed forms (room-local pool).
+	runLine(t, e, alice, "whisper a hi")
+	if it := <-alice.C(); it.Refusal == "" ||
+		!strings.Contains(it.Refusal, "Which one:") ||
+		!strings.Contains(it.Refusal, "a cage hand") ||
+		!strings.Contains(it.Refusal, "a road-tramp") {
+		t.Errorf("whisper a = %+v, want a Which-one listing the listed forms", it)
+	}
+
+	// Page (world-wide): same three forms, session line keeps the
+	// listed name.
+	for _, tc := range []struct{ line, want string }{
+		{"page cage hi", "You page a cage hand: hi"},
+		{"page the hi", "You page the broker: hi"},
+		{"page broker hi", "You page the broker: hi"},
+	} {
+		runLine(t, e, alice, tc.line)
+		if it := <-alice.C(); len(it.Lines) != 1 || it.Lines[0] != tc.want {
+			t.Errorf("%q → %+v, want line %q", tc.line, it, tc.want)
+		}
+	}
+	runLine(t, e, alice, "page a hi")
+	if it := <-alice.C(); it.Refusal == "" ||
+		!strings.Contains(it.Refusal, "Which one:") ||
+		!strings.Contains(it.Refusal, "a cage hand") ||
+		!strings.Contains(it.Refusal, "alice") {
+		t.Errorf("page a = %+v, want a Which-one listing the listed forms", it)
+	}
+
+	// Mail send (world-wide): the recipient resolves article-less;
+	// the record and the actor line carry the listed name.
+	mailBefore := len(e.st.Mail)
+	for _, tc := range []struct{ line, to, want string }{
+		{"mail send cage Hi = x", "ch_cage", "You mail a cage hand: Hi."},
+		{"mail send the hi = x", "npc-factor", "You mail the broker: hi."},
+		{"mail send broker hi = x", "npc-factor", "You mail the broker: hi."},
+	} {
+		runLine(t, e, alice, tc.line)
+		if it := <-alice.C(); len(it.Lines) != 1 || it.Lines[0] != tc.want {
+			t.Errorf("%q → %+v, want line %q", tc.line, it, tc.want)
+		}
+		if len(e.st.Mail) != mailBefore+1 {
+			t.Fatalf("%q → mail = %d records, want %d", tc.line, len(e.st.Mail), mailBefore+1)
+		}
+		mailBefore++
+		if got := e.st.Mail[len(e.st.Mail)-1].To; got != tc.to {
+			t.Errorf("%q → recipient %q, want %q", tc.line, got, tc.to)
+		}
+	}
+	runLine(t, e, alice, "mail send a hi = x")
+	if it := <-alice.C(); it.Refusal == "" ||
+		!strings.Contains(it.Refusal, "Which one:") ||
+		!strings.Contains(it.Refusal, "a cage hand") ||
+		!strings.Contains(it.Refusal, "alice") {
+		t.Errorf("mail send a = %+v, want a Which-one listing the listed forms", it)
+	}
+
+	// ignore is an exact EqualFold match on the full name — it never
+	// inherited the prefix rule.
+	runLine(t, e, alice, "ignore cage")
+	if it := <-alice.C(); it.Refusal != verbs.RefusalNoOneByName {
+		t.Errorf("ignore cage = %+v, want %q", it, verbs.RefusalNoOneByName)
+	}
+
+	// Attack inherits the rule end to end (the Exchange is safe —
+	// fight from the cross like TestAttackResolvesViaSdesc).
+	e.st.Characters["ch_aaa"].Room = "cross"
+	e.st.Characters["ch_cage"].Room = "cross"
+	runLine(t, e, alice, "attack cage")
+	ev := firstEvent(t, alice)
+	if ev.Type != event.TypeCombatStarted || ev.Subject.ID != "ch_cage" {
+		t.Fatalf("attack cage → event = %+v, want combat.started on a cage hand", ev)
+	}
+}
+
 // --- D4 room & exit texture + clock (§3.11) --------------------------------
 
 // D4 §3.11: `look <word>` — exit text verbatim, the derived way
@@ -2457,7 +2568,9 @@ func TestSellAndListAtTheBroker(t *testing.T) {
 	}
 
 	runLine(t, e, sink, "list")
-	if got := <-sink.C(); len(got.Lines) != 1 || got.Lines[0] != "The broker buys: a brass token (5 marks)." {
+	if got := <-sink.C(); len(got.Lines) != 2 ||
+		got.Lines[0] != "The broker buys: a brass token (5 marks)." ||
+		got.Lines[1] != "The broker sells: a brass token (5 marks)." {
 		t.Errorf("list = %+v", got)
 	}
 

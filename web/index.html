@@ -20,9 +20,14 @@
       <button type="button" class="retry" id="retry" hidden>Retry</button>
     </div>
 
+    <div class="stats-line" id="hud-stats"></div>
+
     <main class="transcript" id="transcript" aria-live="polite"></main>
 
-    <div class="chips" id="chips" role="group" aria-label="affordances"></div>
+    <div class="action-row">
+      <div class="chips" id="chips" role="group" aria-label="affordances"></div>
+      <div class="hud-map" id="hud-map"></div>
+    </div>
 
     <form class="composer" id="composer" autocomplete="off">
       <span class="prompt-mark" aria-hidden="true">&gt;</span>

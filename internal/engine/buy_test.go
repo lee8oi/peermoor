@@ -5,7 +5,7 @@ package engine
 // fresh instance into the hold), infinite stock, and the §4.13 sell
 // and `list` pins holding while a `price` is authored. The mechanics
 // are called directly here — the `buy` verb wrapper (handleBuy),
-// grammar, lines and events are Q3b's (counts 40 verbs / 30 event
+// grammar, lines and events are Q3b's (counts 41 verbs / 30 event
 // types).
 
 import (
@@ -202,16 +202,18 @@ func TestBuyThenResellDestroysMarkup(t *testing.T) {
 	}
 }
 
-// `list` keeps showing what the broker BUYS — value, never the
-// authored price (§4.13 list pin).
+// `list` line 1 keeps showing what the broker BUYS — value, never
+// the authored price (§4.13 list pin); line 2 is the bare-`buy`
+// sells line at price-else-value (broker-inspect §1).
 func TestListStillShowsValueWithPriceAuthored(t *testing.T) {
 	e := newTestEngine(76)
 	e.world.Itemtypes[0].Price = 10
 
 	out := e.handleList("ch_aaa", verbs.Parsed{})
-	if out.Refusal != "" || len(out.Lines) != 1 ||
-		out.Lines[0] != "The broker buys: a brass token (5 marks)." {
-		t.Errorf("list = %+v, want the value-priced pin line", out)
+	if out.Refusal != "" || len(out.Lines) != 2 ||
+		out.Lines[0] != "The broker buys: a brass token (5 marks)." ||
+		out.Lines[1] != "The broker sells: a brass token (10 marks)." {
+		t.Errorf("list = %+v, want value pin on line 1, price-else-value on line 2", out)
 	}
 }
 
@@ -503,5 +505,405 @@ func TestShippedKeepaliveOfferedAtPrice(t *testing.T) {
 	}
 	if held != 1 {
 		t.Errorf("held keepalives = %d, want 1", held)
+	}
+
+	// Owner direction 2026-12-30: keepalive is stackable — a second
+	// purchase merges into the held stack (one record, qty 2).
+	runLine(t, e, sink, "buy keepalive")
+	firstEvent(t, sink) // shop.transaction
+	firstEvent(t, sink) // item.acquired
+	if alice.Marks != 5 {
+		t.Errorf("marks = %d, want 5 (15 − 10)", alice.Marks)
+	}
+	var qty int
+	records := 0
+	for _, it := range e.st.Items {
+		if it.Itemtype == "keepalive" && it.Holder == "ch_aaa" {
+			records++
+			qty += it.Qty
+			if it.Qty == 0 {
+				qty++ // absent qty = one unit
+			}
+		}
+	}
+	if records != 1 || qty != 2 {
+		t.Errorf("held keepalive records = %d qty total %d, want 1 record qty 2 (merged stack)", records, qty)
+	}
+}
+
+// --- `buy [N] <phrase>` quantity form (§1, live-test 2026-12-30) --------
+
+// The handler-side quantity head: an all-ASCII-digit first token
+// parsing as N ≥ 1 with a non-empty trimmed phrase after it engages;
+// every other shape reports no-match so handleBuy resolves whole-text
+// byte-identically (parse.go untouched — the channel/mail subcommand
+// precedent).
+func TestBuyQuantityHead(t *testing.T) {
+	cases := []struct {
+		name, text string
+		wantN      int
+		wantRest   string
+		wantOK     bool
+	}{
+		{"quantity form", "2 keepalive", 2, "keepalive", true},
+		{"multi-word phrase", "3 a brass toke", 3, "a brass toke", true},
+		{"inner spaces trimmed", "2  keepalive ", 2, "keepalive", true},
+		{"digits no phrase", "2", 0, "", false},
+		{"digits trailing space only", "2 ", 0, "", false},
+		{"zero head", "0 keepalive", 0, "", false},
+		{"negative head", "-2 keepalive", 0, "", false},
+		{"non-numeric head", "copper", 0, "", false},
+		{"mixed head", "2x keepalive", 0, "", false},
+		{"overflow head", "99999999999999999999 keepalive", 0, "", false},
+		{"empty", "", 0, "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			n, rest, ok := buyQuantityHead(tc.text)
+			if n != tc.wantN || rest != tc.wantRest || ok != tc.wantOK {
+				t.Errorf("buyQuantityHead(%q) = (%d, %q, %v), want (%d, %q, %v)",
+					tc.text, n, rest, ok, tc.wantN, tc.wantRest, tc.wantOK)
+			}
+		})
+	}
+}
+
+// `buy 2 <phrase>` charges 2 × price and delivers 2 units: ONE
+// shop.transaction with quantity 2 / price total, one item.acquired
+// whose subject names the receiving record (fresh stack — no held
+// stack yet), the two §2.4 rows only.
+func TestBuyQuantityChargesTotalAndDelivers(t *testing.T) {
+	e := newTestEngine(130)
+	e.world.Itemtypes[0].Stackable = true
+	sink := NewSink(8)
+	e.Subscribe("ch_aaa", sink)
+	defer func() {
+		e.Unsubscribe(sink)
+		sink.Close()
+	}()
+	alice := e.st.Characters["ch_aaa"]
+	alice.Marks = 25
+
+	runLine(t, e, sink, "buy 2 brass-token")
+	got := collect(sink)
+	if len(got) != 2 {
+		t.Fatalf("items = %d (%+v), want the two §2.4 rows", len(got), got)
+	}
+	if alice.Marks != 15 { // 25 − 2 × value 5
+		t.Errorf("marks = %d, want 15 (2 × value 5)", alice.Marks)
+	}
+	ev1 := got[0].Event
+	if ev1 == nil || ev1.Type != event.TypeShopTransaction ||
+		ev1.Data["itemtype"] != "brass-token" || ev1.Data["quantity"] != 2 ||
+		ev1.Data["price"] != 10 || ev1.Data["direction"] != "buy" {
+		t.Fatalf("shop.transaction = %+v, want quantity 2 price 10 buy", ev1)
+	}
+	ev2 := got[1].Event
+	if ev2 == nil || ev2.Type != event.TypeItemAcquired {
+		t.Fatalf("second = %+v, want item.acquired", got[1])
+	}
+	if ev2.Subject.ID == "" || ev2.Subject.Name == "" {
+		t.Errorf("acquired subject = %+v, want the receiving record (never empty)", ev2.Subject)
+	}
+	// 2 units: one fresh stack record qty 2.
+	brass, qty := 0, 0
+	for i := range e.st.Items {
+		it := &e.st.Items[i]
+		if it.Holder == "ch_aaa" && it.Itemtype == "brass-token" {
+			brass++
+			qty = qtyOf(it)
+		}
+	}
+	if brass != 1 || qty != 2 {
+		t.Errorf("held = %d records qty %d, want 1 record qty 2", brass, qty)
+	}
+}
+
+// A short purse refuses the WHOLE quantity command before any state
+// moves: marks < price × N → §5.6 refusal, marks and items
+// untouched (atomic — a 1-mark shortfall buys nothing).
+func TestBuyQuantityShortPurseRefusesWhole(t *testing.T) {
+	e := newTestEngine(131)
+	e.world.Itemtypes[0].Stackable = true
+	sink := NewSink(4)
+	e.Subscribe("ch_aaa", sink)
+	defer func() {
+		e.Unsubscribe(sink)
+		sink.Close()
+	}()
+	alice := e.st.Characters["ch_aaa"]
+	alice.Marks = 9 // one short of 2 × value 5
+	items := len(e.st.Items)
+
+	runLine(t, e, sink, "buy 2 brass-token")
+	got := <-sink.C()
+	if got.Refusal != refusalNoMarks {
+		t.Fatalf("short purse = %+v, want %q", got, refusalNoMarks)
+	}
+	if alice.Marks != 9 || len(e.st.Items) != items {
+		t.Errorf("refused buy mutated state: marks %d items %d", alice.Marks, len(e.st.Items))
+	}
+}
+
+// N > 100 refuses `You can't buy that many.` BEFORE phrase resolution
+// — the shape refusal fires even on an unresolvable phrase, state
+// untouched. N = 100 (the flat cap) engages and delivers.
+func TestBuyQuantityOverCapRefusedBeforePhrase(t *testing.T) {
+	e := newTestEngine(132)
+	e.world.Itemtypes[0].Stackable = true
+	sink := NewSink(8)
+	e.Subscribe("ch_aaa", sink)
+	defer func() {
+		e.Unsubscribe(sink)
+		sink.Close()
+	}()
+	alice := e.st.Characters["ch_aaa"]
+	alice.Marks = 1000
+	items := len(e.st.Items)
+
+	runLine(t, e, sink, "buy 101 brass-token")
+	if got := <-sink.C(); got.Refusal != refusalBuyTooMany {
+		t.Fatalf("over cap = %+v, want %q", got, refusalBuyTooMany)
+	}
+	// Before phrase resolution: an unresolvable phrase under the same
+	// shape still answers the shape refusal, not the not-offered one.
+	runLine(t, e, sink, "buy 101 no-such-ware")
+	if got := <-sink.C(); got.Refusal != refusalBuyTooMany {
+		t.Errorf("over cap unknown ware = %+v, want %q", got, refusalBuyTooMany)
+	}
+	if alice.Marks != 1000 || len(e.st.Items) != items {
+		t.Errorf("refused buy mutated state: marks %d items %d", alice.Marks, len(e.st.Items))
+	}
+
+	// N = 100 engages: the flat-cap boundary, one stack qty 100.
+	runLine(t, e, sink, "buy 100 brass-token")
+	got := collect(sink)
+	if len(got) != 2 || got[0].Event == nil ||
+		got[0].Event.Type != event.TypeShopTransaction ||
+		got[0].Event.Data["quantity"] != 100 || got[0].Event.Data["price"] != 500 {
+		t.Fatalf("cap boundary = %+v, want quantity 100 price 500", got)
+	}
+	if alice.Marks != 500 {
+		t.Errorf("marks = %d, want 500 (1000 − 100×5)", alice.Marks)
+	}
+}
+
+// Every non-quantity shape falls through to whole-text resolution
+// byte-identically: `buy 2` (digits, empty remainder → phrase "2"),
+// `buy 0 <phrase>` (N < 1), mixed and non-numeric heads — all the
+// §5.6 not-offered refusal, state untouched.
+func TestBuyQuantityFallthroughShapes(t *testing.T) {
+	cases := []struct{ name, line string }{
+		{"digits no phrase", "buy 2"},
+		{"zero head", "buy 0 brass-token"},
+		{"mixed head", "buy 2x brass-token"},
+		{"non-numeric head", "buy copper"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newTestEngine(133)
+			sink := NewSink(4)
+			e.Subscribe("ch_aaa", sink)
+			defer func() {
+				e.Unsubscribe(sink)
+				sink.Close()
+			}()
+			alice := e.st.Characters["ch_aaa"]
+			alice.Marks = 50
+			items := len(e.st.Items)
+
+			runLine(t, e, sink, tc.line)
+			got := <-sink.C()
+			if got.Refusal != refusalNotOffered {
+				t.Fatalf("%q = %+v, want %q (whole-text resolution)", tc.line, got, refusalNotOffered)
+			}
+			if alice.Marks != 50 || len(e.st.Items) != items {
+				t.Errorf("refused buy mutated state: marks %d items %d", alice.Marks, len(e.st.Items))
+			}
+		})
+	}
+}
+
+// SPILL (§1 / §4.2 buy clause): a quantity purchase never refuses
+// for space — the first held stack with room fills to the cap 100
+// and any remainder spills as ONE new stack record. The acquired
+// subject names the filled held stack (the `You buy .` fix).
+func TestBuyQuantityFillAndSpill(t *testing.T) {
+	e := newTestEngine(134)
+	e.world.Itemtypes[0].Stackable = true
+	sink := NewSink(8)
+	e.Subscribe("ch_aaa", sink)
+	defer func() {
+		e.Unsubscribe(sink)
+		sink.Close()
+	}()
+	alice := e.st.Characters["ch_aaa"]
+	alice.Marks = 100
+	e.st.Items = append(e.st.Items,
+		store.Item{ID: "i_hold", Itemtype: "brass-token", Holder: "ch_aaa", Qty: 98},
+	)
+
+	runLine(t, e, sink, "buy 5 brass-token")
+	got := collect(sink)
+	if len(got) != 2 {
+		t.Fatalf("items = %d (%+v), want the two §2.4 rows", len(got), got)
+	}
+	if alice.Marks != 75 { // 100 − 5 × value 5
+		t.Errorf("marks = %d, want 75", alice.Marks)
+	}
+	// Fill the held stack to the cap, spill the rest as ONE record.
+	qty100, qty3 := 0, 0
+	for i := range e.st.Items {
+		it := &e.st.Items[i]
+		if it.Holder == "ch_aaa" && it.Itemtype == "brass-token" {
+			switch qtyOf(it) {
+			case 100:
+				qty100++
+			case 3:
+				qty3++
+			default:
+				t.Errorf("unexpected held record qty %d", qtyOf(it))
+			}
+		}
+	}
+	if qty100 != 1 || qty3 != 1 {
+		t.Errorf("held = %d×100 + %d×3, want one filled stack + one spill record", qty100, qty3)
+	}
+	ev1 := got[0].Event
+	if ev1 == nil || ev1.Data["quantity"] != 5 || ev1.Data["price"] != 25 {
+		t.Errorf("shop.transaction = %+v, want quantity 5 price 25", got[0])
+	}
+	ev2 := got[1].Event
+	if ev2 == nil || ev2.Type != event.TypeItemAcquired ||
+		ev2.Subject.ID != "i_hold" {
+		t.Errorf("acquired = %+v, want subject i_hold (the filled stack)", got[1])
+	}
+}
+
+// First-held-stack-with-room (the §1 fix): a full first stack never
+// blocks a second stack with room — the purchase fills the second,
+// no spill record is created while it fits, and the full stack stays
+// untouched.
+func TestBuyQuantityFillsSecondStackWithRoom(t *testing.T) {
+	e := newTestEngine(135)
+	e.world.Itemtypes[0].Stackable = true
+	sink := NewSink(8)
+	e.Subscribe("ch_aaa", sink)
+	defer func() {
+		e.Unsubscribe(sink)
+		sink.Close()
+	}()
+	alice := e.st.Characters["ch_aaa"]
+	alice.Marks = 100
+	e.st.Items = append(e.st.Items,
+		store.Item{ID: "i_full", Itemtype: "brass-token", Holder: "ch_aaa", Qty: 100},
+		store.Item{ID: "i_room", Itemtype: "brass-token", Holder: "ch_aaa", Qty: 3},
+	)
+
+	runLine(t, e, sink, "buy 5 brass-token")
+	firstEvent(t, sink) // shop.transaction
+	ev2 := firstEvent(t, sink)
+	if ev2.Type != event.TypeItemAcquired || ev2.Subject.ID != "i_room" {
+		t.Errorf("acquired = %+v, want subject i_room (first stack with room)", ev2)
+	}
+	if it := e.itemByID("i_full"); it == nil || qtyOf(it) != 100 {
+		t.Errorf("full stack = %+v, want untouched qty 100", it)
+	}
+	if it := e.itemByID("i_room"); it == nil || qtyOf(it) != 8 {
+		t.Errorf("second stack = %+v, want qty 8 (3 + 5)", it)
+	}
+	n := 0
+	for i := range e.st.Items {
+		it := &e.st.Items[i]
+		if it.Holder == "ch_aaa" && it.Itemtype == "brass-token" {
+			n++
+		}
+	}
+	if n != 2 {
+		t.Errorf("held records = %d, want 2 (filled, no spill)", n)
+	}
+}
+
+// Non-stackable → N separate pack records (D4b multi-copy): ONE
+// shop.transaction quantity N price total, one item.acquired per
+// created record with a distinct named subject each.
+func TestBuyQuantityNonStackableNRecords(t *testing.T) {
+	e := newTestEngine(136)
+	e.world.Itemtypes = append(e.world.Itemtypes,
+		content.Itemtype{ID: "knife", Name: "a knife", Description: "d", Value: 4})
+	sink := NewSink(16)
+	e.Subscribe("ch_aaa", sink)
+	defer func() {
+		e.Unsubscribe(sink)
+		sink.Close()
+	}()
+	alice := e.st.Characters["ch_aaa"]
+	alice.Marks = 50
+
+	runLine(t, e, sink, "buy 3 knife")
+	got := collect(sink)
+	if len(got) != 4 {
+		t.Fatalf("items = %d (%+v), want 1 transaction + 3 acquired", len(got), got)
+	}
+	if alice.Marks != 38 { // 50 − 3 × value 4
+		t.Errorf("marks = %d, want 38", alice.Marks)
+	}
+	ev1 := got[0].Event
+	if ev1 == nil || ev1.Type != event.TypeShopTransaction ||
+		ev1.Data["itemtype"] != "knife" || ev1.Data["quantity"] != 3 ||
+		ev1.Data["price"] != 12 || ev1.Data["direction"] != "buy" {
+		t.Fatalf("shop.transaction = %+v, want quantity 3 price 12 buy", ev1)
+	}
+	ids := map[string]bool{}
+	for i := 1; i < 4; i++ {
+		ev := got[i].Event
+		if ev == nil || ev.Type != event.TypeItemAcquired {
+			t.Fatalf("item %d = %+v, want item.acquired", i, got[i])
+		}
+		if ev.Subject.ID == "" {
+			t.Errorf("item %d subject = empty, want the created record", i)
+		}
+		ids[ev.Subject.ID] = true
+	}
+	if len(ids) != 3 {
+		t.Errorf("distinct acquired subjects = %d, want 3 (one per record)", len(ids))
+	}
+	knives := 0
+	for i := range e.st.Items {
+		it := &e.st.Items[i]
+		if it.Holder == "ch_aaa" && it.Itemtype == "knife" {
+			knives++
+		}
+	}
+	if knives != 3 {
+		t.Errorf("held knife records = %d, want 3", knives)
+	}
+}
+
+// The quest re-check runs ONCE after the batch — the acquire step
+// completes after both §2.4 rows, not per unit (get-all precedent).
+func TestBuyQuantityQuestFireOnceAfterBatch(t *testing.T) {
+	q := content.Quest{
+		ID: "q-hoard", Name: "Hoard", Giver: "tester",
+		Steps: []content.QuestStep{{Kind: content.StepAcquire, Target: "brass-token", Count: countPtr(1)}},
+	}
+	e, sink := questFixture(t, 137, commissionDialogue(), q)
+	e.world.Itemtypes[0].Stackable = true
+	seedAccepted(e.st.Characters["ch_aaa"], "q-hoard")
+	e.st.Characters["ch_aaa"].Marks = 50
+
+	runLine(t, e, sink, "buy 2 brass-token")
+	got := collect(sink)
+	if len(got) != 3 {
+		t.Fatalf("items = %d (%+v), want transaction + acquired + quest", len(got), got)
+	}
+	if ev := got[0].Event; ev == nil || ev.Type != event.TypeShopTransaction {
+		t.Errorf("first = %+v, want shop.transaction", got[0])
+	}
+	if ev := got[1].Event; ev == nil || ev.Type != event.TypeItemAcquired {
+		t.Errorf("second = %+v, want item.acquired", got[1])
+	}
+	if ev := got[2].Event; ev == nil || ev.Type != event.TypeQuestCompleted {
+		t.Errorf("third = %+v, want quest.completed after the batch", got[2])
 	}
 }

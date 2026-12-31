@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/lee8oi/peermoor/internal/content"
 	"github.com/lee8oi/peermoor/internal/event"
@@ -49,6 +50,10 @@ const (
 	// direct buyFromBroker call and the `buy` verb.
 	refusalNotOffered = "The broker doesn't sell that."
 	refusalNoMarks    = "You don't have that many marks."
+	// refusalBuyTooMany: §1 quantity-shape refusal (N > 100), §5.6
+	// live-test pin — checked before phrase resolution (input shape
+	// ahead of content lookup).
+	refusalBuyTooMany = "You can't buy that many."
 	// noSellsLine answers bare `buy` where the broker trades but
 	// offers nothing; wording pinned at Q3b (§5.6, mirrors noBuysLine).
 	noSellsLine = "The broker sells nothing."
@@ -179,6 +184,7 @@ func DefaultHandlers(e *Engine) map[string]HandlerFunc {
 		"profile":   e.handleProfile,
 		"time":      e.handleTime,
 		"abandon":   e.handleAbandon,
+		"inspect":   e.handleInspect,
 	}
 }
 
@@ -782,12 +788,12 @@ func (e *Engine) handleWhisper(charID string, p verbs.Parsed) Outcome {
 		self     bool
 	}
 	var matches []cand
-	if strings.HasPrefix(strings.ToLower(c.Name), low) {
+	if namePrefixHit(low, c.Name) {
 		matches = append(matches, cand{id: c.ID, name: c.Name, self: true})
 	}
 	res := &worldResolver{e: e, charID: c.ID, room: c.Room}
 	for _, ch := range res.Characters() {
-		if strings.HasPrefix(strings.ToLower(ch.Name), low) {
+		if namePrefixHit(low, ch.Name) {
 			matches = append(matches, cand{id: ch.ID, name: ch.Name})
 		}
 	}
@@ -816,8 +822,9 @@ func (e *Engine) handleWhisper(charID string, p verbs.Parsed) Outcome {
 }
 
 // handlePage (D9a): ArgShape text, world-wide. First word is a
-// case-insensitive prefix over every character display name (including
-// the actor, for the self refusal): unique → directed form with the
+// case-insensitive prefix over every character display name (§3.3
+// article-strip: raw or article-normalized, including the actor, for
+// the self refusal): unique → directed form with the
 // remainder after one space as text; zero matches → reply form, the
 // whole line is text to last_paged; multi → ambiguous (no reply
 // fall-through). Success sets last_paged (Dirty), emits page.sent
@@ -839,7 +846,7 @@ func (e *Engine) handlePage(charID string, p verbs.Parsed) Outcome {
 	}
 	var matches []cand
 	for id, ch := range e.st.Characters {
-		if strings.HasPrefix(strings.ToLower(ch.Name), low) {
+		if namePrefixHit(low, ch.Name) {
 			matches = append(matches, cand{id: id, name: ch.Name, self: id == c.ID})
 		}
 	}
@@ -1358,7 +1365,8 @@ func (e *Engine) mailReply(c *store.Character, rest string) Outcome {
 
 // mailSend (D11a §3.2) runs `mail send <name> <subject> = <text>`:
 // split on the FIRST ` = `; the left's first word is a world-wide
-// unique case-insensitive name prefix (the actor included, so self
+// unique case-insensitive name prefix (§3.3 article-strip: raw or
+// article-normalized; the actor included, so self
 // resolves to the self refusal), the rest of the left is the subject
 // (non-empty, ≤ 80 bytes), the right the text (non-empty, ≤ 480
 // bytes, one line). Missing ` = ` or an empty side carries the usage
@@ -1386,7 +1394,7 @@ func (e *Engine) mailSend(c *store.Character, rest string) Outcome {
 	type cand struct{ id, name string }
 	var matches []cand
 	for id, ch := range e.st.Characters {
-		if strings.HasPrefix(strings.ToLower(ch.Name), low) {
+		if namePrefixHit(low, ch.Name) {
 			matches = append(matches, cand{id: id, name: ch.Name})
 		}
 	}
@@ -1547,6 +1555,7 @@ func (e *Engine) handleGo(charID string, p verbs.Parsed) Outcome {
 	}
 	from := c.Room
 	c.Room = target
+	e.noteVisited(charID, target) // §6.2 map: first entry grows the known set
 	out = Outcome{
 		AfterLines: e.roomBlockLines(charID, target, true),
 		Events: []event.Event{
@@ -1586,6 +1595,12 @@ func (e *Engine) handleGet(charID string, p verbs.Parsed) Outcome {
 	// (§5.7: the inventory view is the state).
 	if p.Text != "" {
 		return e.getFromContainer(c, p.Text)
+	}
+	// §3.2 `get all` (live-test 2026-12-30): bare floor sweep
+	// (All, no Item) or the resolved itemtype's whole ground supply
+	// (All + Item). The container form never reaches here (Text).
+	if p.All {
+		return e.getAll(c, p.Item)
 	}
 	if p.Item == nil {
 		return Outcome{Refusal: verbs.RefusalNoItem}
@@ -1633,6 +1648,10 @@ func (e *Engine) handleGet(charID string, p verbs.Parsed) Outcome {
 			out.Events = append(out.Events, qevs...)
 			out.Dirty = qdirty
 			return out
+		} else if e.heldStackExists(charID, it.Itemtype) {
+			// Every held stack is full (the first-with-room lookup
+			// found none): the §4.2 cap refusal still fires.
+			return Outcome{Refusal: refusalStackCap}
 		}
 	}
 	it.Holder = charID
@@ -1649,6 +1668,113 @@ func (e *Engine) handleGet(charID string, p verbs.Parsed) Outcome {
 	out.Events = append(out.Events, qevs...)
 	out.Dirty = qdirty
 	return out
+}
+
+// getAll runs §3.2 `get all` (live-test 2026-12-30): every ground
+// record of the actor's room (bare sweep, target nil) or of the one
+// resolved itemtype (`get all <item>`) moves exactly as a single get
+// would — stackable merges into the held stack, non-stackable becomes
+// a new pack record (D4b/D13) — in ground pool order (room state
+// order, deterministic), emitting ONE item.acquired (cause picked_up)
+// per record moved: a per-record batch, not an event-shape change
+// (§2.4 has no quantity field on item.acquired). The stack-cap
+// pre-check is ATOMIC: any merge that would exceed the §4.2 cap of
+// 100 (cumulative per itemtype against the pre-batch held stack)
+// refuses the whole sweep `You can't carry any more of those.` before
+// anything moves. The quest re-check (questFirePack, Q2b) runs once
+// after the batch, not per record. Empty ground / no match → the
+// existing no-target refusal.
+func (e *Engine) getAll(c *store.Character, target *verbs.ItemRef) Outcome {
+	// Ids only, in ground pool order: DeleteFunc compaction during
+	// the move pass invalidates record pointers between iterations.
+	type grec struct {
+		id        string
+		itemtype  string
+		qty       int
+		stackable bool
+	}
+	var batch []grec
+	for i := range e.st.Items {
+		it := &e.st.Items[i]
+		if it.Holder != "" || it.Room != c.Room {
+			continue
+		}
+		if target != nil && it.Itemtype != target.Itemtype {
+			continue
+		}
+		batch = append(batch, grec{
+			id:        it.ID,
+			itemtype:  it.Itemtype,
+			qty:       qtyOf(it),
+			stackable: e.stackable(it),
+		})
+	}
+	if len(batch) == 0 {
+		return Outcome{Refusal: verbs.RefusalNoItem}
+	}
+	// ATOMIC stack-cap pre-check (D13 both-copies-kept applied to
+	// the batch): cumulative merge per stackable itemtype against
+	// the pre-batch held stack — any overflow refuses before
+	// anything moves.
+	sums := map[string]int{}
+	for _, r := range batch {
+		if r.stackable {
+			sums[r.itemtype] += r.qty
+		}
+	}
+	for itype, sum := range sums {
+		base := 0
+		if held := e.findHeldStack(c.ID, itype); held != nil {
+			base = qtyOf(held)
+		} else if e.heldStackExists(c.ID, itype) {
+			// Every held stack full: no merge target — the §4.2
+			// cap refusal, atomic before anything moves.
+			return Outcome{Refusal: refusalStackCap}
+		}
+		if base+sum > 100 {
+			return Outcome{Refusal: refusalStackCap}
+		}
+	}
+	var evs []event.Event
+	for _, r := range batch {
+		it := e.itemByID(r.id) // fresh each pass: compaction moves records
+		if it == nil {
+			continue // defensive: impossible single-threaded
+		}
+		if e.stackable(it) {
+			if held := e.findHeldStack(c.ID, it.Itemtype); held != nil {
+				// Copy the subject before DeleteFunc: compaction may
+				// move the held record under the live pointer.
+				subject := e.itemRef(*held)
+				mergedType := held.Itemtype
+				setQty(held, qtyOf(held)+qtyOf(it))
+				e.st.Items = slices.DeleteFunc(e.st.Items, func(x store.Item) bool {
+					return x.ID == it.ID
+				})
+				evs = append(evs, event.Event{
+					Type:    event.TypeItemAcquired,
+					Actor:   refOf(c),
+					Subject: subject,
+					Room:    c.Room,
+					Data:    map[string]any{"itemtype": mergedType, "cause": "picked_up"},
+				})
+				continue
+			}
+		}
+		it.Holder = c.ID
+		it.Room = ""
+		evs = append(evs, event.Event{
+			Type:    event.TypeItemAcquired,
+			Actor:   refOf(c),
+			Subject: e.itemRef(*it),
+			Room:    c.Room,
+			Data:    map[string]any{"itemtype": it.Itemtype, "cause": "picked_up"},
+		})
+	}
+	// Q2b §9.2: drain-phase pack mutation — re-check acquire steps
+	// ONCE after the batch, not per record.
+	qevs, qdirty := e.questFirePack(c)
+	return Outcome{Events: append(evs, qevs...), Dirty: qdirty}
 }
 
 // getFromContainer runs the D6b §4.15.5 from-form: resolve the
@@ -1696,6 +1822,10 @@ func (e *Engine) getFromContainer(c *store.Character, text string) Outcome {
 			out.Events = append(out.Events, qevs...)
 			out.Dirty = out.Dirty || qdirty
 			return out
+		} else if e.heldStackExists(c.ID, item.Itemtype) {
+			// Every held stack full (the first-with-room lookup
+			// found none): the §4.2 cap refusal still fires.
+			return Outcome{Refusal: refusalStackCap}
 		}
 	}
 	item.Holder = c.ID
@@ -1994,6 +2124,7 @@ func (e *Engine) handleFlee(charID string, p verbs.Parsed) Outcome {
 	e.combat = append(e.combat[:idx], e.combat[idx+1:]...)
 	from := c.Room
 	c.Room = target
+	e.noteVisited(charID, target) // §6.2 map: the flee's room is now known
 
 	evs := []event.Event{{
 		Type:  event.TypeCombatEnded,
@@ -2063,8 +2194,8 @@ func (e *Engine) handleSell(charID string, p verbs.Parsed) Outcome {
 	price := e.itemValue(it.Itemtype)
 	// D13 unit grain: `sell` moves ONE unit per command — a stack
 	// shrinks (qty ± 1; qty 1 → record removed as today). The
-	// transaction stays quantity 1 (Q3a buy pin is buy-only; sell
-	// unit grain is D4).
+	// transaction stays quantity 1 (sell unit grain is D4; the §1
+	// quantity form is buy-side only).
 	if q := qtyOf(&it); q > 1 {
 		setQty(&it, q-1)
 		e.st.Items[idx] = it // write the decremented stack back
@@ -2094,8 +2225,7 @@ func (e *Engine) handleSell(charID string, p verbs.Parsed) Outcome {
 // itemtype sells in ONE shop.transaction with quantity = total units
 // (stack = full qty; all non-stackable records too) and price =
 // value × total. Zero held copies → the standard not-held refusal.
-// First transaction with quantity > 1 — the buy Q3a pin (quantity 1)
-// is buy-only and untouched.
+// The sell-all quantity-N precedent the §1 buy quantity form mirrors.
 func (e *Engine) sellAll(c *store.Character, itemtype string) Outcome {
 	var held []store.Item
 	for _, it := range e.st.Items {
@@ -2133,9 +2263,12 @@ func (e *Engine) sellAll(c *store.Character, itemtype string) Outcome {
 	return out
 }
 
-// handleList shows what the broker buys: every itemtype worth marks,
-// at its value. Refused where the broker is not (§3.2). The line
-// shape is provisional — §5.7 pins no list output.
+// handleList shows the broker's two-line shop board (§4.13,
+// 2026-12-30 re-pin): line 1 what the broker buys at value — the
+// historic buys line, byte-identical — line 2 what it sells at
+// price-else-value, the bare-`buy` listing string (broker-inspect §1).
+// Refused where the broker is not (§3.2); no offered wares keeps the
+// single noBuysLine.
 func (e *Engine) handleList(charID string, p verbs.Parsed) Outcome {
 	c, out := e.requireActor(charID)
 	if c == nil {
@@ -2144,18 +2277,45 @@ func (e *Engine) handleList(charID string, p verbs.Parsed) Outcome {
 	if !e.brokerHere(c.Room) {
 		return Outcome{Refusal: refusalBrokerAbsent}
 	}
+	buys := e.brokerBoardLine("The broker buys", func(it *content.Itemtype) int {
+		if it.Value > 0 {
+			return it.Value
+		}
+		return 0
+	})
+	if buys == "" {
+		return Outcome{Lines: []string{noBuysLine}}
+	}
+	lines := []string{buys}
+	// Line 2 ≡ bare `buy` (one vocabulary, two doors). Both sides
+	// iterate value > 0, so the empties cannot diverge; the guard
+	// keeps a lone buys line if they ever do.
+	if sells := e.brokerBoardLine("The broker sells", offerPrice); sells != "" {
+		lines = append(lines, sells)
+	}
+	return Outcome{Lines: lines}
+}
+
+// brokerBoardLine composes one broker board line: the offered
+// itemtypes in content order at the caller's price rule, each
+// "<name> (<n> marks)", joined ", " after "<prefix>: " and closed
+// with a full stop (§5.8). "" when nothing qualifies — the caller
+// renders its pinned empty line. Shared by handleList's two lines and
+// bare `buy`'s listing so the sells string stays one vocabulary.
+func (e *Engine) brokerBoardLine(prefix string, priceOf func(*content.Itemtype) int) string {
 	var parts []string
 	if e.world != nil {
-		for _, it := range e.world.Itemtypes {
-			if it.Value > 0 {
-				parts = append(parts, it.Name+" ("+strconv.Itoa(it.Value)+" marks)")
+		for i := range e.world.Itemtypes {
+			it := &e.world.Itemtypes[i]
+			if p := priceOf(it); p > 0 {
+				parts = append(parts, it.Name+" ("+strconv.Itoa(p)+" marks)")
 			}
 		}
 	}
 	if len(parts) == 0 {
-		return Outcome{Lines: []string{noBuysLine}}
+		return ""
 	}
-	return Outcome{Lines: []string{"The broker buys: " + strings.Join(parts, ", ") + "."}}
+	return prefix + ": " + strings.Join(parts, ", ") + "."
 }
 
 // offerPrice is the Q1b buy-side offer rule (§9.1): the itemtype's
@@ -2173,51 +2333,87 @@ func offerPrice(it *content.Itemtype) int {
 	return it.Value
 }
 
-// buyFromBroker runs the Q1b broker purchase transaction (§9.1): the
-// offer price leaves the character's marks and a fresh item instance
-// enters their hold. Infinite stock in v1 — content is never consumed
-// and no stock state exists in the save; a purchase is a transaction,
-// not regen (§4.7 untouched). Checks run in the sell side's order:
-// actor, then the §3.2 merchant-absent refusal (the §4.13 pin —
-// same rule for the buy side), then the ware, then the purse.
-//
-// State only: no events, no lines. The `buy` verb's grammar, listing
-// and purchase events wrap this entry point (handleBuy); it stays
-// absent from DefaultHandlers itself (verbs 40 — `buy` is the entry).
+// buyFromBroker runs the Q1b broker purchase transaction (§9.1) for
+// direct callers: ONE unit, the Q1a/Q1b contract (state only, no
+// composed events — the `buy` verb's quantity form rides
+// buyFromBrokerN through handleBuy). See buyFromBrokerN for the
+// transaction rules.
 func (e *Engine) buyFromBroker(charID, slug string) Outcome {
+	out, _ := e.buyFromBrokerN(charID, slug, 1)
+	return out
+}
+
+// buyFromBrokerN runs the Q1b broker purchase transaction (§9.1) for
+// n units (§1 quantity form): the offer price × n leaves the
+// character's marks and n units enter their hold per the §4.2 buy
+// clause — fill-and-spill, buy never refuses for space (handleBuy's
+// flat N ≤ 100 input shape bounds the purchase). Infinite stock in v1
+// — content is never consumed and no stock state exists in the save;
+// a purchase is a transaction, not regen (§4.7 untouched). Checks run
+// in the sell side's order: actor, then the §3.2 merchant-absent
+// refusal (the §4.13 pin — same rule for the buy side), then the
+// ware, then the purse on the total (price × n — atomic: a short
+// purse refuses the whole command).
+//
+// Fill-and-spill: stackable fills the FIRST held stack with room to
+// the cap 100; any remainder of n spills as ONE new stack record
+// (qty ≤ 100 by the flat cap); no held stack → one new record qty n;
+// non-stackable → n separate pack records (D4b multi-copy — the flat
+// cap bounds the purchase, not the record count). Returns the
+// receiving pack record refs so handleBuy can compose item.acquired
+// per record: stackable exactly one (the filled held stack or the
+// fresh/spill record — subject always named, never empty),
+// non-stackable one per created record.
+//
+// State only beyond the quest re-check: no composed events, no
+// lines. The `buy` verb's grammar, listing, quantity head and
+// purchase events wrap this entry point (handleBuy); it stays
+// absent from DefaultHandlers itself (verbs 41 — `buy` is the entry).
+func (e *Engine) buyFromBrokerN(charID, slug string, n int) (Outcome, []event.Ref) {
 	c, out := e.requireActor(charID)
 	if c == nil {
-		return out
+		return out, nil
 	}
 	if !e.brokerHere(c.Room) {
-		return Outcome{Refusal: refusalBrokerAbsent}
+		return Outcome{Refusal: refusalBrokerAbsent}, nil
 	}
 	it := e.itemtypeOf(slug)
 	price := offerPrice(it)
 	if price <= 0 {
-		return Outcome{Refusal: refusalNotOffered}
+		return Outcome{Refusal: refusalNotOffered}, nil
 	}
-	if c.Marks < price {
-		return Outcome{Refusal: refusalNoMarks}
+	if c.Marks < price*n {
+		return Outcome{Refusal: refusalNoMarks}, nil // price × n, atomic
 	}
-	c.Marks -= price
-	// One instance per command (Q3a pin — instance creation, not
-	// state records): a stackable copy then merges into a held stack
-	// when one exists and is under the cap; at the cap the bought
-	// copy stays a second record (no data loss). shop.transaction
-	// quantity stays 1 for buy (handleBuy composes it).
-	newIt := store.Item{ID: e.newItemID(), Itemtype: it.ID, Holder: charID}
+	c.Marks -= price * n
+	var recv []event.Ref
 	if it.Stackable && it.Behaviour != "container" && it.Behaviour != "charged" {
-		if held := e.findHeldStack(charID, it.ID); held != nil && qtyOf(held) < 100 {
-			setQty(held, qtyOf(held)+1)
-			qevs, qdirty := e.questFirePack(c)
-			return Outcome{Events: qevs, Dirty: qdirty}
+		remaining := n
+		if held := e.findHeldStack(charID, it.ID); held != nil {
+			take := min(100-qtyOf(held), remaining)
+			setQty(held, qtyOf(held)+take)
+			remaining -= take
+			recv = append(recv, e.itemRef(*held))
+		}
+		if remaining > 0 {
+			rec := store.Item{ID: e.newItemID(), Itemtype: it.ID, Holder: charID}
+			setQty(&rec, remaining)
+			e.st.Items = append(e.st.Items, rec)
+			if len(recv) == 0 {
+				recv = append(recv, e.itemRef(rec)) // fresh/spill took the units
+			}
+		}
+	} else {
+		for i := 0; i < n; i++ {
+			rec := store.Item{ID: e.newItemID(), Itemtype: it.ID, Holder: charID}
+			e.st.Items = append(e.st.Items, rec)
+			recv = append(recv, e.itemRef(rec))
 		}
 	}
-	e.st.Items = append(e.st.Items, newIt)
-	// Q2b §9.2: drain-phase pack mutation — re-check acquire steps.
+	// Q2b §9.2: drain-phase pack mutation — re-check acquire steps
+	// ONCE after the batch (get-all precedent), not per unit.
 	qevs, qdirty := e.questFirePack(c)
-	return Outcome{Events: qevs, Dirty: qdirty}
+	return Outcome{Events: qevs, Dirty: qdirty}, recv
 }
 
 // handleBuy wires the `buy` verb (Q3a §9.3, Q3b §5.6): Guild trade,
@@ -2227,11 +2423,23 @@ func (e *Engine) buyFromBroker(charID, slug string) Outcome {
 // 0) by unique case-insensitive prefix of display name or itemtype
 // slug, content order — stock only, never reach: instances are not
 // consulted and stock is infinite. Ambiguous names the matches; no
-// match (including a not-offered ware) is the §5.6 refusal. Success
-// wraps buyFromBroker (one instance per command) and composes the
-// two existing §2.4 rows ahead of any quest events: shop.transaction
-// (direction buy, quantity 1) for the room and item.acquired (cause
-// bought) for the actor — both §5.6 buy rows, no new event type.
+// match (including a not-offered ware) is the §5.6 refusal.
+//
+// Quantity form (§1, handler-side — the channel/mail subcommand
+// precedent, parse.go and Parsed untouched): an all-ASCII-digit first
+// token parsing as N ≥ 1 with a non-empty trimmed phrase after it
+// buys N units, N ≤ 100 flat; N > 100 refuses `You can't buy that
+// many.` before phrase resolution (input shape ahead of content
+// lookup). Every other shape falls through to whole-text resolution
+// byte-identically (bare `buy`, `buy <item>`, `buy 2`, `buy 0
+// <phrase>`, non-numeric heads). Checks order: actor → broker →
+// quantity shape → phrase → purse on price × N (atomic, inside
+// buyFromBrokerN) → mutate. Success wraps buyFromBrokerN
+// (fill-and-spill) and composes the two existing §2.4 rows ahead of
+// any quest events: ONE shop.transaction (direction buy, quantity N,
+// price × N) for the room and one item.acquired (cause bought) per
+// receiving record for the actor — both §5.6 buy rows, no new event
+// type.
 func (e *Engine) handleBuy(charID string, p verbs.Parsed) Outcome {
 	c, out := e.requireActor(charID)
 	if c == nil {
@@ -2242,22 +2450,27 @@ func (e *Engine) handleBuy(charID string, p verbs.Parsed) Outcome {
 	}
 	if p.Text == "" {
 		// Bare `buy`: the buy-side listing — offered itemtypes in
-		// content order at price-else-value, mirroring `list`'s shape.
-		var parts []string
-		if e.world != nil {
-			for i := range e.world.Itemtypes {
-				it := &e.world.Itemtypes[i]
-				if price := offerPrice(it); price > 0 {
-					parts = append(parts, it.Name+" ("+strconv.Itoa(price)+" marks)")
-				}
-			}
+		// content order at price-else-value, the same composed line
+		// `list`'s line 2 emits (broker-inspect §1).
+		if line := e.brokerBoardLine("The broker sells", offerPrice); line != "" {
+			return Outcome{Lines: []string{line}}
 		}
-		if len(parts) == 0 {
-			return Outcome{Lines: []string{noSellsLine}}
-		}
-		return Outcome{Lines: []string{"The broker sells: " + strings.Join(parts, ", ") + "."}}
+		return Outcome{Lines: []string{noSellsLine}}
 	}
-	low := strings.ToLower(p.Text)
+	// Quantity head (§1): numeric head + non-empty remainder = the
+	// quantity form, always; the N > 100 shape refusal fires before
+	// phrase resolution. Everything else resolves whole-text exactly
+	// as before the quantity form shipped.
+	qty := 1
+	text := p.Text
+	if n, phrase, ok := buyQuantityHead(p.Text); ok {
+		if n > 100 {
+			return Outcome{Refusal: refusalBuyTooMany}
+		}
+		qty = n
+		text = phrase
+	}
+	low := strings.ToLower(text)
 	var matches []*content.Itemtype
 	if e.world != nil {
 		for i := range e.world.Itemtypes {
@@ -2285,36 +2498,163 @@ func (e *Engine) handleBuy(charID string, p verbs.Parsed) Outcome {
 		return Outcome{Refusal: fmt.Sprintf(verbs.RefusalAmbiguousFmt, strings.Join(names, ", "))}
 	}
 	price := offerPrice(target)
-	before := len(e.st.Items)
-	out = e.buyFromBroker(charID, target.ID)
+	var recv []event.Ref
+	out, recv = e.buyFromBrokerN(charID, target.ID, qty)
 	if out.Refusal != "" {
 		return out // broker / ware / purse refusals, state untouched
 	}
-	// buyFromBroker appended exactly one instance on success — the
-	// acquired subject of item.acquired.
-	var subj event.Ref
-	if len(e.st.Items) > before {
-		subj = e.itemRef(e.st.Items[len(e.st.Items)-1])
-	}
+	// ONE shop.transaction (quantity N, price × N — the sell-all
+	// precedent's field shape) then one item.acquired per receiving
+	// record: the subject always names the record that took the
+	// units (filled held stack or fresh/spill; non-stackable, one
+	// per created record) — never an empty subject.
 	bought := []event.Event{{
 		Type:  event.TypeShopTransaction,
 		Actor: refOf(c),
 		Room:  c.Room,
 		Data: map[string]any{
 			"itemtype":  target.ID,
-			"quantity":  1,
-			"price":     price,
+			"quantity":  qty,
+			"price":     price * qty,
 			"direction": "buy",
 		},
-	}, {
-		Type:    event.TypeItemAcquired,
-		Actor:   refOf(c),
-		Subject: subj,
-		Room:    c.Room,
-		Data:    map[string]any{"itemtype": target.ID, "cause": "bought"},
 	}}
+	for _, subj := range recv {
+		bought = append(bought, event.Event{
+			Type:    event.TypeItemAcquired,
+			Actor:   refOf(c),
+			Subject: subj,
+			Room:    c.Room,
+			Data:    map[string]any{"itemtype": target.ID, "cause": "bought"},
+		})
+	}
 	out.Events = append(bought, out.Events...)
 	return out
+}
+
+// buyQuantityHead splits the §1 quantity head off a `buy` remainder:
+// the first whitespace-delimited token must be all ASCII digits
+// parsing as N ≥ 1 with a non-empty trimmed phrase following — `buy 2
+// keepalive` → (2, "keepalive", true). Every other shape reports
+// ok=false so handleBuy resolves the whole text byte-identically
+// (bare `buy`, `buy <item>`, `buy 2` — digits with no phrase, `buy 0
+// <phrase>` — N < 1, non-numeric heads, digit overflow). Handler-side
+// grammar — the channel/mail subcommand precedent; parse.go and
+// Parsed untouched.
+func buyQuantityHead(text string) (n int, rest string, ok bool) {
+	i := strings.IndexFunc(text, unicode.IsSpace)
+	if i < 0 {
+		return 0, "", false // single token: no phrase follows
+	}
+	head := text[:i]
+	for j := 0; j < len(head); j++ {
+		if head[j] < '0' || head[j] > '9' {
+			return 0, "", false // non-numeric head: whole text
+		}
+	}
+	v, err := strconv.Atoi(head)
+	if err != nil || v < 1 {
+		return 0, "", false // overflow or N < 1 (empty head included)
+	}
+	phrase := strings.TrimSpace(text[i:])
+	if phrase == "" {
+		return 0, "", false // `buy 2`: digits, empty remainder
+	}
+	return v, phrase, true
+}
+
+// handleInspect wires the `inspect` verb (broker-inspect card §2,
+// GATE 1 dispositioned 2026-12-30 — the 41st verb under the no-freeze
+// rule): Guild items, text shape, resolution entirely handler-side in
+// three pools — carried instances, then the room's ground
+// (resolveReachable carries the §3.6 item-phrase rule: CI prefix on
+// display name or itemtype slug), then the broker's offered itemtypes
+// while the broker is in the room (handleBuy's stock rule exactly:
+// offerPrice > 0, CI prefix on name or slug, content order). An
+// instance always beats stock — same itemtype facts either way — and
+// the first pool that matches decides; several matches inside one
+// pool refuse naming them (§3.3), zero matches everywhere is §3.3's
+// not-found refusal. Output is session-only Lines — no event, no
+// dirty, no block re-render: the itemtype description verbatim, then
+// (on an offered ware, value > 0) the two §5.7 trade lines at
+// single-item grain. Deliberately NO broker-absent gate: the trade
+// lines are static itemtype facts (card not-gate ruling), so the
+// stock pool alone is what keys on broker presence.
+func (e *Engine) handleInspect(charID string, p verbs.Parsed) Outcome {
+	c, out := e.requireActor(charID)
+	if c == nil {
+		return out
+	}
+	if p.Text == "" {
+		// The parser already refuses bare `inspect` (the verb is not
+		// on the §3.3 empty-remainder carve-out); defensive reuse for
+		// direct handler calls.
+		return Outcome{Refusal: verbs.RefusalNoText}
+	}
+	// Pools 1+2: pack then ground, with the §3.3 same-itemtype
+	// collapse (identical to the parser-side rule): resolveReachable
+	// returns on the first pool with a match (amb non-empty names
+	// that pool's hits — one representative per itemtype).
+	if item, ref := e.resolveReachableCollapse(charID, c.Room, p.Text); ref != "" || item != nil {
+		if ref != "" {
+			return Outcome{Refusal: ref}
+		}
+		itype := e.itemtypeOf(item.Itemtype)
+		if itype == nil {
+			// Defensive: a validated world always ships an instance's
+			// itemtype (§7.5); without it there is nothing to describe
+			// or price, so the not-found refusal stands.
+			return Outcome{Refusal: verbs.RefusalNoItem}
+		}
+		return inspectLines(itype)
+	}
+	// Pool 3: broker stock, only while the broker trades here —
+	// offered itemtypes only (value > 0); instances are never mixed
+	// into this match.
+	if e.brokerHere(c.Room) && e.world != nil {
+		low := strings.ToLower(p.Text)
+		var matches []*content.Itemtype
+		for i := range e.world.Itemtypes {
+			it := &e.world.Itemtypes[i]
+			if offerPrice(it) <= 0 {
+				continue // value ≤ 0: not offered
+			}
+			if strings.HasPrefix(strings.ToLower(it.Name), low) ||
+				strings.HasPrefix(strings.ToLower(it.ID), low) {
+				matches = append(matches, it)
+			}
+		}
+		if len(matches) == 1 {
+			return inspectLines(matches[0])
+		}
+		if len(matches) > 1 {
+			names := make([]string, len(matches))
+			for i, m := range matches {
+				names[i] = m.Name
+			}
+			return Outcome{Refusal: fmt.Sprintf(verbs.RefusalAmbiguousFmt, strings.Join(names, ", "))}
+		}
+	}
+	return Outcome{Refusal: verbs.RefusalNoItem}
+}
+
+// inspectLines composes §5.7's inspect output for one itemtype: the
+// description verbatim (content validation keeps it non-empty — the
+// emptiness check is defensive), then, for an offered ware (value >
+// 0), `The broker buys it for <value> marks.` and `The broker sells
+// it for <price> marks.` (price = price-else-value, §9.1). A
+// non-offered item (value ≤ 0) gets the description line alone.
+// Session-only: Lines only — no event, no dirty.
+func inspectLines(it *content.Itemtype) Outcome {
+	lines := make([]string, 0, 3)
+	if it.Description != "" {
+		lines = append(lines, it.Description)
+	}
+	if it.Value > 0 {
+		lines = append(lines, fmt.Sprintf("The broker buys it for %d marks.", it.Value))
+		lines = append(lines, fmt.Sprintf("The broker sells it for %d marks.", offerPrice(it)))
+	}
+	return Outcome{Lines: lines}
 }
 
 // --- world lookups (tick-goroutine only) ------------------------------------
@@ -2704,9 +3044,13 @@ func (e *Engine) toggleDoor(charID string, p verbs.Parsed, open bool) Outcome {
 
 // reachPool does §3.3's item match over one pool: case-insensitive
 // prefix against display name or itemtype slug; a unique match wins,
-// several refuse naming them (amb non-empty), none → (nil, ""). The
-// pointer addresses the live record in e.st.Items.
-func (e *Engine) reachPool(match func(*store.Item) bool, word string) (it *store.Item, amb string) {
+// several refuse naming them (amb non-empty), none → (nil, ""). With
+// collapse (the §3.3 same-itemtype rule, live-test 2026-12-30),
+// several matches sharing ONE itemtype are one answer for a one-item
+// command — the first in pool order — and distinct itemtypes name
+// one representative per itemtype (refusal text unchanged for real
+// ties). The pointer addresses the live record in e.st.Items.
+func (e *Engine) reachPool(match func(*store.Item) bool, word string, collapse bool) (it *store.Item, amb string) {
 	low := strings.ToLower(word)
 	var matches []*store.Item
 	for i := range e.st.Items {
@@ -2718,6 +3062,25 @@ func (e *Engine) reachPool(match func(*store.Item) bool, word string) (it *store
 			strings.HasPrefix(strings.ToLower(cand.Itemtype), low) {
 			matches = append(matches, cand)
 		}
+	}
+	if collapse && len(matches) > 1 {
+		seen := map[string]bool{}
+		var reps []*store.Item // one representative per itemtype, pool order
+		for _, m := range matches {
+			if seen[m.Itemtype] {
+				continue
+			}
+			seen[m.Itemtype] = true
+			reps = append(reps, m)
+		}
+		if len(reps) == 1 {
+			return matches[0], ""
+		}
+		names := make([]string, len(reps))
+		for i, m := range reps {
+			names[i] = e.itemName(m.Itemtype)
+		}
+		return nil, fmt.Sprintf(verbs.RefusalAmbiguousFmt, strings.Join(names, ", "))
 	}
 	switch len(matches) {
 	case 0:
@@ -2738,14 +3101,29 @@ func (e *Engine) reachPool(match func(*store.Item) bool, word string) (it *store
 // refusal return is the ambiguity text or "" (the caller supplies its
 // own not-found refusal).
 func (e *Engine) resolveReachable(charID, room, word string) (*store.Item, string) {
+	return e.reachable(charID, room, word, false)
+}
+
+// resolveReachableCollapse is resolveReachable with the §3.3
+// same-itemtype collapse (live-test 2026-12-30): within the first
+// pool that matches, several matches sharing ONE itemtype resolve to
+// the first in pool order (carried, else ground state order);
+// distinct itemtypes still refuse with one representative per
+// itemtype. inspect's handler-side pools use it (carried → ground →
+// stock; the stock pool's rows are already one per itemtype).
+func (e *Engine) resolveReachableCollapse(charID, room, word string) (*store.Item, string) {
+	return e.reachable(charID, room, word, true)
+}
+
+func (e *Engine) reachable(charID, room, word string, collapse bool) (*store.Item, string) {
 	if it, ref := e.reachPool(func(it *store.Item) bool {
 		return it.Holder == charID
-	}, word); it != nil || ref != "" {
+	}, word, collapse); it != nil || ref != "" {
 		return it, ref
 	}
 	return e.reachPool(func(it *store.Item) bool {
 		return it.Holder == "" && it.Room == room
-	}, word)
+	}, word, collapse)
 }
 
 // resolveInContainer resolves word among a container's contents
@@ -2753,7 +3131,7 @@ func (e *Engine) resolveReachable(charID, room, word string) (*store.Item, strin
 func (e *Engine) resolveInContainer(containerID, word string) (*store.Item, string) {
 	return e.reachPool(func(it *store.Item) bool {
 		return it.Holder == containerID
-	}, word)
+	}, word, false)
 }
 
 // contentsOf lists a container's contents in item-id order (§4.15.5).
@@ -2812,24 +3190,45 @@ func (e *Engine) stackable(it *store.Item) bool {
 	return itype.Behaviour != "container" && itype.Behaviour != "charged"
 }
 
-// findHeldStack returns the actor's held stack record of the given
-// itemtype (stackable types only — at most one per pack under the
-// merge invariant; nil when none).
+// findHeldStack returns the actor's FIRST held stack of the given
+// itemtype WITH ROOM to the cap (stackable types only; nil when none
+// has room). Full stacks are skipped so a second stack with room
+// fills — the first-with-room rule that shipped with the §1 quantity
+// form (the dormant multi-stack bug: the pre-fix helper returned the
+// first stack even when full, so a second stack with room never
+// filled). Callers needing "any held stack exists" — the get-side
+// §4.2 cap refusals — check heldStackExists.
 func (e *Engine) findHeldStack(charID, itemtype string) *store.Item {
 	for i := range e.st.Items {
 		it := &e.st.Items[i]
-		if it.Holder == charID && it.Itemtype == itemtype && e.stackable(it) {
+		if it.Holder == charID && it.Itemtype == itemtype && e.stackable(it) && qtyOf(it) < 100 {
 			return it
 		}
 	}
 	return nil
 }
 
+// heldStackExists reports any held stack record of the itemtype
+// (stackable types only) — the get-side companion to findHeldStack's
+// first-with-room rule: when every stack is full, findHeldStack
+// returns nil but the §4.2 get cap refusal must still fire (both
+// copies kept, no data loss).
+func (e *Engine) heldStackExists(charID, itemtype string) bool {
+	for i := range e.st.Items {
+		it := &e.st.Items[i]
+		if it.Holder == charID && it.Itemtype == itemtype && e.stackable(it) {
+			return true
+		}
+	}
+	return false
+}
+
 // stripArticle renders the §4.15.5 <name> (D6c fold-in): the display
 // name minus a leading "a ", "an " or "the " ("a satchel" → "satchel")
 // so the container formats read "The satchel is full." itemName's
 // general behaviour (inventory, resolver matching) is unchanged — the
-// strip is scoped to the §4.15.5 render sites.
+// strip is scoped to the §4.15.5 render sites and the §3.3 name match
+// (namePrefixHit).
 func stripArticle(name string) string {
 	low := strings.ToLower(name)
 	for _, art := range []string{"a ", "an ", "the "} {
@@ -2838,6 +3237,21 @@ func stripArticle(name string) string {
 		}
 	}
 	return name
+}
+
+// namePrefixHit is the §3.3 article-strip name match the handler-side
+// twins (whisper, page, mail-send) share with resolveTarget pass 1:
+// the raw CI prefix (today's rule, kept verbatim) OR the
+// article-normalized prefix — stripArticle applied to BOTH sides,
+// never emptying (a bare `a` arg stays `a`, so `whisper a …` keeps
+// today's ambiguity). low is the already-lowercased arg. Only ever
+// widens; listed/Ref names keep their articles.
+func namePrefixHit(low, name string) bool {
+	if strings.HasPrefix(strings.ToLower(name), low) {
+		return true
+	}
+	return strings.HasPrefix(strings.ToLower(stripArticle(name)),
+		strings.ToLower(stripArticle(low)))
 }
 
 // itemtypeByID is the content itemtype lookup for the tick goroutine.

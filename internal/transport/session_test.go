@@ -52,6 +52,9 @@ func (st *stubStore) Create(name, password string) error {
 	return nil
 }
 
+// intPtr is the required-coordinate shape (content rule 13).
+func intPtr(i int) *int { return &i }
+
 // testWorld: the exchange (safe) ↔ gate (safe) ↔ spur (wild).
 func testWorld() *content.World {
 	return &content.World{
@@ -59,13 +62,15 @@ func testWorld() *content.World {
 			{
 				ID: "exchange", Name: "The Exchange", Kind: content.KindExchange,
 				Description: "You stand in a brick square.",
-				Flags:       content.Flags{Safe: true},
-				Exits:       []content.Exit{{Direction: content.North, Target: "gate", State: content.Announced}},
+				X:           intPtr(0), Y: intPtr(0),
+				Flags: content.Flags{Safe: true},
+				Exits: []content.Exit{{Direction: content.North, Target: "gate", State: content.Announced}},
 			},
 			{
 				ID: "gate", Name: "The Gate", Kind: content.KindGate,
 				Description: "You stand at the border.",
-				Flags:       content.Flags{Safe: true},
+				X:           intPtr(0), Y: intPtr(1),
+				Flags: content.Flags{Safe: true},
 				Exits: []content.Exit{
 					{Direction: content.South, Target: "exchange", State: content.Announced},
 					{Direction: content.North, Target: "spur", State: content.Announced},
@@ -74,7 +79,8 @@ func testWorld() *content.World {
 			{
 				ID: "spur", Name: "The Spur", Kind: content.KindWild,
 				Description: "You stand on open ground.",
-				Exits:       []content.Exit{{Direction: content.South, Target: "gate", State: content.Announced}},
+				X:           intPtr(0), Y: intPtr(2),
+				Exits: []content.Exit{{Direction: content.South, Target: "gate", State: content.Announced}},
 			},
 		},
 		Itemtypes: []content.Itemtype{

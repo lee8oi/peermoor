@@ -191,7 +191,7 @@ func TestSeedNPCsRecreatedAfterDataReset(t *testing.T) {
 // a second seed call over the same state is a no-op.
 func TestSeedNPCsSkipsUnplacedChartypes(t *testing.T) {
 	world := &content.World{
-		Rooms: []content.Room{{ID: "gate", Name: "The Gate", Description: "d"}},
+		Rooms: []content.Room{{ID: "gate", Name: "The Gate", Description: "d", X: intPtr(0), Y: intPtr(1)}},
 		Chartypes: []content.Chartype{
 			{ID: "wanderer", Name: "a wanderer", Description: "d"}, // no Room
 			{ID: "guard", Name: "a guard", Description: "d", Room: "gate", HP: 8},

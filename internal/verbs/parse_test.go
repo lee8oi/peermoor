@@ -279,6 +279,20 @@ func TestParseBuyEmptyRemainder(t *testing.T) {
 	wantRefusal(t, "say", nil, RefusalNoText)
 }
 
+// broker-inspect card §2 (task 090): `inspect` is an ordinary text
+// verb — a phrase reaches the handler verbatim (handler-side
+// resolution; broker stock is in no parse-time pool), and bare
+// `inspect` is NOT on the empty-remainder carve-out: the existing
+// text-empty refusal stands.
+func TestParseInspectTextShape(t *testing.T) {
+	p, ref := mustParse(t, "inspect brass token", nil)
+	if ref != nil || p.Verb.Name != "inspect" || p.Text != "brass token" {
+		t.Errorf("Parse(inspect brass token) = %+v, refusal %v; want text %q", p, ref, "brass token")
+	}
+	wantRefusal(t, "inspect", nil, RefusalNoText)
+	wantRefusal(t, "inspect   ", nil, RefusalNoText)
+}
+
 // D2 §3.9: `away` is the one text verb whose empty remainder parses
 // (bare = clear); the text-empty refusal stays for say, emote and
 // notice. ignore/unignore are word verbs with empty Targets — the
@@ -430,11 +444,117 @@ func TestParseItemResolution(t *testing.T) {
 		},
 	}
 	wantRefusal(t, "sell all a", two, "Which one: a brass token, a bronze coin?")
-	// `all` is only a qualifier with an item after it.
+	// `all` is only a qualifier with an item after it (sell/drop
+	// keep their no-target refusal; the floor-sweep form is get-only
+	// and lives in TestParseGetAllGrammar below).
 	wantRefusal(t, "sell all", res, RefusalNoItem)
 	wantRefusal(t, "drop all", res, RefusalNoItem)
-	// get has no `all` form (not ordered) — `all` resolves as an item word.
-	wantRefusal(t, "get all", res, RefusalNoItem)
+}
+
+// §3.2 `get all` (live-test 2026-12-30): the `all` qualifier extends
+// to get — bare sweep, ground-supply form, parsed AFTER the
+// from-container check (the container form passes the phrase through,
+// untouched); empty ground / no match / pack-only lookups refuse with
+// the no-target refusal; `all` as a later word is not the qualifier.
+func TestParseGetAllGrammar(t *testing.T) {
+	floor := fakeResolver{
+		ground: []ItemRef{
+			{ID: "i-j1", Name: "a wool jumper", Itemtype: "jumper"},
+			{ID: "i-j2", Name: "a wool jumper", Itemtype: "jumper"},
+			{ID: "i-b1", Name: "a ball", Itemtype: "ball"},
+		},
+		carried: []ItemRef{
+			{ID: "i-h1", Name: "a brass token", Itemtype: "brass-token"},
+		},
+	}
+
+	// Bare sweep: All set, no Item — exactly that first word,
+	// case-insensitive, and via the take alias.
+	for _, line := range []string{"get all", "GET ALL", "take all"} {
+		p, ref := mustParse(t, line, floor)
+		if ref != nil || !p.All || p.Item != nil {
+			t.Errorf("Parse(%q) = %+v all=%v, %v; want bare sweep (All, no item)",
+				line, p.Item, p.All, ref)
+		}
+	}
+
+	// Supply form: the itemtype's whole ground supply — first ground
+	// copy resolved for identification (collapse), All set.
+	p, ref := mustParse(t, "get all jumper", floor)
+	if ref != nil || !p.All || p.Item == nil || p.Item.ID != "i-j1" {
+		t.Errorf("get all jumper = %+v all=%v, %v; want i-j1 with All", p.Item, p.All, ref)
+	}
+
+	// Ground only (D4b): a held copy never feeds get's supply.
+	wantRefusal(t, "get all brass", floor, RefusalNoItem)
+
+	// Distinct itemtypes on the ground → the ambiguity refusal, one
+	// representative per itemtype.
+	wantRefusal(t, "get all a", floor, "Which one: a wool jumper, a ball?")
+
+	// No match anywhere / empty ground → the no-target refusal.
+	wantRefusal(t, "get all zzz", floor, RefusalNoItem)
+	wantRefusal(t, "get all", fakeResolver{}, RefusalNoItem)
+	wantRefusal(t, "get all brass", fakeResolver{}, RefusalNoItem)
+
+	// Parsed AFTER the from-container check: `all … from
+	// <container>` keeps the pass-through phrase (no All, no item
+	// resolution at parse — the handler resolves it inside).
+	p, ref = mustParse(t, "get all from bag", floor)
+	if ref != nil || p.All || p.Item != nil || p.Text != "all from bag" {
+		t.Errorf("get all from bag = %+v all=%v text=%q, %v; want the pass-through phrase",
+			p.Item, p.All, p.Text, ref)
+	}
+
+	// `all` not the first word keeps the current resolution (plain
+	// phrase match — no qualifier).
+	p, ref = mustParse(t, "get ball", floor)
+	if ref != nil || p.All || p.Item == nil || p.Item.ID != "i-b1" {
+		t.Errorf("get ball = %+v all=%v, %v; want i-b1 plain resolution", p.Item, p.All, ref)
+	}
+}
+
+// §3.3 same-itemtype collapse (live-test 2026-12-30): within the
+// first pool that matches, several matches sharing ONE itemtype are
+// not an ambiguity for a one-item command — first in pool order;
+// distinct itemtypes still refuse `Which one: %s?` with one
+// representative per itemtype. Applies to the shared get/drop/sell/
+// use resolution path.
+func TestParseSameItemtypeCollapse(t *testing.T) {
+	res := fakeResolver{
+		carried: []ItemRef{
+			{ID: "i-h1", Name: "a wool jumper", Itemtype: "jumper"},
+			{ID: "i-h2", Name: "a wool jumper", Itemtype: "jumper"},
+		},
+		ground: []ItemRef{
+			{ID: "i-g1", Name: "a wool jumper", Itemtype: "jumper"},
+			{ID: "i-g2", Name: "a wool jumper", Itemtype: "jumper"},
+		},
+	}
+	// drop/sell/use: carried pool first → the first carried copy.
+	for _, line := range []string{"drop a wool", "sell a wool", "use a wool"} {
+		p, ref := mustParse(t, line, res)
+		if ref != nil || p.Item == nil || p.Item.ID != "i-h1" {
+			t.Errorf("Parse(%q) = %+v, %v; want the first carried copy i-h1", line, p.Item, ref)
+		}
+	}
+	// get: ground pool only (D4b) → the first ground copy.
+	p, ref := mustParse(t, "get a wool", res)
+	if ref != nil || p.Item == nil || p.Item.ID != "i-g1" {
+		t.Errorf("get a wool = %+v, %v; want the first ground copy i-g1", p.Item, ref)
+	}
+
+	// Distinct itemtypes in the matching pool still refuse — one
+	// representative per itemtype, pool order (the refusal text is
+	// unchanged for real cross-itemtype ties).
+	tie := fakeResolver{
+		ground: []ItemRef{
+			{ID: "i-j1", Name: "a wool jumper", Itemtype: "jumper"},
+			{ID: "i-j2", Name: "a wool jumper", Itemtype: "jumper"},
+			{ID: "i-belt", Name: "a leather belt", Itemtype: "belt"},
+		},
+	}
+	wantRefusal(t, "get a", tie, "Which one: a wool jumper, a leather belt?")
 }
 
 func TestParseTargetResolution(t *testing.T) {
@@ -458,6 +578,122 @@ func TestParseTargetResolution(t *testing.T) {
 	// "self"/"me" is not allowed: attack Targets is character only.
 	wantRefusal(t, "attack me", res, RefusalNoTarget)
 	wantRefusal(t, "attack self", res, RefusalNoTarget)
+}
+
+// §3.3 article-strip (live-test 2026-12-30): pass 1 accepts the raw
+// CI prefix OR the article-normalized prefix — leading "a "/"an "/"the "
+// stripped from BOTH sides, never emptying — so `attack cage` resolves
+// "a cage hand" while bare `attack a` keeps exactly today's
+// every-`a…` ambiguity. Only the display-name pass moves: sdesc pass 2,
+// self/me and every listed form stay byte-identical.
+func TestParseTargetArticleStrip(t *testing.T) {
+	res := fakeResolver{
+		chars: []CharacterRef{
+			{ID: "c-1", Name: "a cage hand"},
+			{ID: "c-2", Name: "the boss"},
+			{ID: "c-3", Name: "boss jones"},
+			{ID: "c-4", Name: "a toll-taker"},
+			{ID: "c-5", Name: "clara", Sdesc: "Tall Clerk"},
+		},
+	}
+
+	// Unique hits: normalized (article-less arg), raw (article arg,
+	// kept verbatim), and the arg's own article normalizing away.
+	for line, wantID := range map[string]string{
+		"attack cage":          "c-1", // the owner's ask
+		"attack CAGE":          "c-1", // CI either way
+		"attack a cage":        "c-1", // raw branch, unchanged
+		"attack the cage hand": "c-1", // arg article strips too
+	} {
+		p, ref := mustParse(t, line, res)
+		if ref != nil {
+			t.Errorf("Parse(%q): unexpected refusal %q", line, ref.Text)
+			continue
+		}
+		if p.Target == nil || p.Target.Self || p.Target.Character.ID != wantID {
+			t.Errorf("Parse(%q) target = %+v, want %s", line, p.Target, wantID)
+		}
+	}
+
+	// Normalized widening is deliberate ambiguity: `boss` legitimately
+	// hits "the boss" and "boss jones"; the refusal lists the listed
+	// forms (resolver order).
+	wantRefusal(t, "attack boss", res, "Which one: the boss, boss jones?")
+
+	// Bare `attack a`: the raw branch still matches every `a …` name
+	// (the arg never normalizes to empty) and the normalized branch
+	// adds nothing — the ambiguity list is exactly today's.
+	wantRefusal(t, "attack a", res, "Which one: a cage hand, a toll-taker?")
+
+	// Pass 2 (sdesc) untouched: no name hit, raw or normalized, so
+	// the D12 word-prefix pass still resolves uniquely.
+	p, ref := mustParse(t, "attack tall", res)
+	if ref != nil {
+		t.Fatalf("attack tall: unexpected refusal %q", ref.Text)
+	}
+	if p.Target == nil || p.Target.Character.ID != "c-5" {
+		t.Errorf("attack tall = %+v, want c-5 (sdesc pass unchanged)", p.Target)
+	}
+
+	// The strip never empties (§3.3): a bare article stays put, so
+	// the normalized branch can never collapse into an empty prefix.
+	for in, want := range map[string]string{
+		"a": "a", "an": "an", "the": "the",
+		"a cage hand": "cage hand", "The Boss": "Boss",
+		"Mara": "Mara", "anvil": "anvil",
+	} {
+		if got := stripArticle(in); got != want {
+			t.Errorf("stripArticle(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// Task 102 (owner direction 2026-12-30): `a` is an attack alias —
+// `a <mob>` resolves through Lookup on the first word, then the
+// unchanged whole-rest target path; bare `a` keeps the existing
+// no-target refusal. `kill`/`attack` are untouched.
+func TestParseAttackAliasA(t *testing.T) {
+	res := fakeResolver{
+		chars: []CharacterRef{
+			{ID: "c-1", Name: "a cage hand"},
+			{ID: "c-2", Name: "Mara"},
+		},
+	}
+
+	// The owner's ask, end to end: `a cage` parses as attack and
+	// resolves the target (article-strip pass 1 on the rest).
+	p, ref := mustParse(t, "a cage", res)
+	if ref != nil {
+		t.Fatalf("a cage: unexpected refusal %q", ref.Text)
+	}
+	if p.Verb.Name != "attack" {
+		t.Errorf("a cage verb = %q, want attack", p.Verb.Name)
+	}
+	if p.Target == nil || p.Target.Self || p.Target.Character.ID != "c-1" {
+		t.Errorf("a cage target = %+v, want c-1 (a cage hand)", p.Target)
+	}
+
+	// Case-insensitive through the alias, like every other lookup.
+	p, ref = mustParse(t, "A MARA", res)
+	if ref != nil || p.Verb.Name != "attack" ||
+		p.Target == nil || p.Target.Character.Name != "Mara" {
+		t.Errorf("A MARA = %+v verb %q, %v; want attack on Mara", p.Target, p.Verb.Name, ref)
+	}
+
+	// Bare `a`: attack with no argument — the existing usage refusal.
+	wantRefusal(t, "a", res, RefusalNoTarget)
+
+	// The old spellings parse exactly as before.
+	p, ref = mustParse(t, "kill cage", res)
+	if ref != nil || p.Verb.Name != "attack" ||
+		p.Target == nil || p.Target.Character.ID != "c-1" {
+		t.Errorf("kill cage = %+v verb %q, %v; want attack on c-1", p.Target, p.Verb.Name, ref)
+	}
+	p, ref = mustParse(t, "attack cage", res)
+	if ref != nil || p.Verb.Name != "attack" ||
+		p.Target == nil || p.Target.Character.ID != "c-1" {
+		t.Errorf("attack cage = %+v verb %q, %v; want attack on c-1", p.Target, p.Verb.Name, ref)
+	}
 }
 
 // D12 §3.3: two-pass target matching — pass 1 is the CI display-name

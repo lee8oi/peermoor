@@ -286,11 +286,28 @@ func Lines(ev event.Event, obs Observer, snap Snapshot) []string {
 		name := itemName(snap, str(ev, "itemtype"))
 		price := num(ev, "price")
 		if str(ev, "direction") == "buy" {
-			// Q3b §5.6 pins both buy rows (the `buy` verb emits them).
+			// Q3b §5.6 pins both buy rows (the `buy` verb emits
+			// them); §1 quantity suffix mirrors the sell rule —
+			// quantity > 1 rides an (xN) suffix, 1 and absent
+			// (num → 0) keep the plain rows byte-identical.
+			if q := num(ev, "quantity"); q > 1 {
+				if second {
+					return []string{fmt.Sprintf("You buy %s (x%d) for %d marks.", name, q, price)}
+				}
+				return []string{fmt.Sprintf("%s buys %s (x%d) from the broker.", ev.Actor.Name, name, q)}
+			}
 			if second {
 				return []string{fmt.Sprintf("You buy %s for %d marks.", name, price)}
 			}
 			return []string{fmt.Sprintf("%s buys %s from the broker.", ev.Actor.Name, name)}
+		}
+		// §5.6 sell quantity suffix: quantity > 1 rides an (xN)
+		// suffix; 1 and absent (num → 0) keep the plain rows.
+		if q := num(ev, "quantity"); q > 1 {
+			if second {
+				return []string{fmt.Sprintf("You sell %s (x%d) for %d marks.", name, q, price)}
+			}
+			return []string{fmt.Sprintf("%s sells %s (x%d) to the broker.", ev.Actor.Name, name, q)}
 		}
 		if second {
 			return []string{fmt.Sprintf("You sell %s for %d marks.", name, price)}

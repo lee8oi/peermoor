@@ -133,6 +133,28 @@ body {
   padding: 0 0.75rem;
 }
 
+/* --- stats line: content-driven single line, stats only (§6.4 +
+   browser-hud.md §1/§3; 2026-12-30 layout revision) ----------------------
+   The top block is the stats line alone — the two-column HUD (stats
+   LEFT | map RIGHT, 1px divider, 9-row reservation) is retired; the
+   map lives in the bottom action row. Content-driven height, nothing
+   reserved: line-height 1.5 x 16px + padding 0.5rem 0.75rem = 40px
+   for the normal one-line case; no min-height, no fixed height, no
+   overflow cap — it grows by exactly one line if the stats text wraps
+   (normal wrap, never an ellipsis). Full width. A sibling region
+   outside the transcript: updates touch this block only, so the
+   stick-to-bottom rules stay undisturbed. No aria-live. Nothing else
+   lives here — the socket-failure bar (#status) stays its own
+   conditional element, untouched. No new breakpoint (§6.6). */
+
+.stats-line {
+  flex: none;
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid #2c2925;
+  background: #1b1916;
+  color: #d8d4c8;
+}
+
 /* --- transcript: takes remaining height, scrolls, aria-live --- */
 
 .transcript {
@@ -154,17 +176,48 @@ body {
   color: #d8a0a0;
 }
 
-/* --- affordance chips: wrapping row, never horizontal scroll --- */
+/* command separator (§6.4): empty node, CSS hairline — never text in
+   the copy-out stream. Specificity (0,2,1) beats the base .transcript p
+   rule and any media-query p margin. */
+.transcript p.sep {
+  margin: 0.5rem 0;
+  border-top: 1px solid #2c2925;
+}
 
-.chips {
+/* --- action row: chips LEFT, map RIGHT (§6.4 + browser-hud.md §1;
+   2026-12-30 layout revision) --------------------------------------------
+   One flex row between transcript and input. Top hairline sits on the
+   row (moved from .chips) so it spans chips and map alike. Vertical
+   alignment top (align-items: flex-start) — the chips' first row never
+   shifts when a rebuild adds wrapped rows (centering rejected). Row
+   padding 0.5rem 0.75rem (the old chips-bar padding, now the row's).
+   A sibling region outside the transcript — updates never touch the
+   transcript container. No aria-live. The row never reflows into a
+   stack — no new breakpoint (§6.6): the map stays fixed 19ch flush
+   right at every width; the chips' flex box just gets narrower and
+   wraps harder (wrap, never a scrollbar). */
+
+.action-row {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem;
+  align-items: flex-start;
   padding: 0.5rem 0.75rem;
   border-top: 1px solid #2c2925;
   background: #1b1916;
-  overflow-x: hidden;
   flex: none;
+}
+
+/* LEFT: the affordance chips — consume the row's remaining width and
+   wrap internally; gap/padding as today (the 0.75rem right padding
+   completes the 1.5rem gutter around the map's hairline). Top hairline
+   moved to the row; overflow guard kept (wrap, never a scrollbar). */
+.chips {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  padding: 0.5rem 0.75rem;
+  overflow-x: hidden;
 }
 
 .chip {
@@ -175,6 +228,32 @@ body {
 .chip.secondary {
   background: #1f1d1a;
   color: #9c968a;
+}
+
+/* RIGHT: the map — fixed 19-char width and 9-row height (glyph/
+   viewport/fog rules browser-hud.md §2, unchanged; they move with the
+   element). The row's height floor, also reserved from first paint,
+   before the first `map` frame fills it. Border-left + padding-left:
+   the divider vocabulary — the chips' 0.75rem right padding completes
+   a 1.5rem gutter around the hairline. The map never shrinks, at any
+   size. */
+.hud-map {
+  flex: none;
+  width: 19ch;
+  height: calc(9 * 1.5em);
+  padding-left: 0.75rem;
+  border-left: 1px solid #2c2925;
+  color: #b8b2a4;
+}
+
+.hud-map-row {
+  white-space: pre;
+  height: 1.5em;
+}
+
+/* the player cell only — flat colour, accent not inverse (§2) */
+.hud-map-row .you {
+  color: #c8b98a;
 }
 
 /* --- composer: pinned to the bottom of the column (§6.6) --- */

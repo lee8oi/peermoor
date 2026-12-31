@@ -119,12 +119,15 @@ type Parsed struct {
 	Item   *ItemRef   // item shape: the resolved item
 	Target *TargetRef // target shape: the resolved character or self
 	Posed  bool       // semipose shorthand `;`: emote.performed posed (§3.8)
-	// All is the D4c `all` qualifier on `sell`/`drop` (grammar
-	// extension of the existing verbs — 0 new verbs): true when the
-	// first word of the item argument was `all` (case-insensitive),
-	// meaning the whole pack supply of the resolved itemtype. Item
-	// holds one resolved copy for itemtype identification; the
-	// handler collects the rest. Absent/false on every other parse.
+	// All is the D4c `all` qualifier on `sell`/`drop` and the §3.2
+	// `get all` sweep (live-test 2026-12-30; grammar extension of
+	// the existing verbs — 0 new verbs): true when the first word of
+	// the item argument was `all` (case-insensitive) — the whole
+	// pack supply of the resolved itemtype (sell/drop), or the whole
+	// ground supply / floor sweep (get). Item holds one resolved
+	// copy for itemtype identification (nil on bare `get all`, which
+	// names no item); the handler collects the rest. Absent/false on
+	// every other parse.
 	All bool
 }
 
@@ -295,6 +298,40 @@ func (r *Registry) Parse(line string, res Resolver) (Parsed, *Refusal) {
 		if v.Name == "get" && strings.Contains(strings.ToLower(rest), " from ") {
 			return Parsed{Verb: v, Text: rest}, nil
 		}
+		// §3.2 `get all` (live-test 2026-12-30): the D4c/D13 `all`
+		// qualifier extends to get — parsed AFTER the from-container
+		// check above, so the container form is untouched (a literal
+		// `all` phrase inside it resolves as a phrase there). Bare
+		// `get all` (exactly that first word, case-insensitive)
+		// sweeps every ground record of the room; `get all <item>`
+		// takes that itemtype's whole ground supply — the D13
+		// same-itemtype collapse over the ground pool only (D4b:
+		// get never consults the pack; empty ground / no match →
+		// the no-target refusal). Grammar extension of an existing
+		// verb — 0 new verbs, events stay 30.
+		if v.Name == "get" {
+			if strings.EqualFold(rest, "all") {
+				if res == nil || len(res.Ground()) == 0 {
+					return Parsed{}, &Refusal{Text: RefusalNoItem}
+				}
+				return Parsed{Verb: v, All: true}, nil
+			}
+			if head, more, ok := strings.Cut(rest, " "); ok && strings.EqualFold(head, "all") {
+				more = strings.TrimSpace(more)
+				if more == "" {
+					return Parsed{}, &Refusal{Text: RefusalNoItem}
+				}
+				var ground []ItemRef
+				if res != nil {
+					ground = res.Ground()
+				}
+				item, ref := resolveItemAllFrom(more, ground)
+				if ref != nil {
+					return Parsed{}, ref
+				}
+				return Parsed{Verb: v, Item: item, All: true}, nil
+			}
+		}
 		// D4c (owner gate 2): `sell all <item>` / `drop all <item>` —
 		// the first word `all` (exact, case-insensitive) is the
 		// whole-supply qualifier; the remainder resolves as the item.
@@ -386,8 +423,10 @@ func resolveItem(arg string, res Resolver) (*ItemRef, *Refusal) {
 // resolveItemFrom matches arg against the given pools in order (the
 // §3.3 shape with the pool list supplied by the caller — `get` passes
 // ground only, D4b). A unique match wins; several matches in one pool
-// refuse naming them; an empty pool of matches falls through to the
-// next; no pool matches → RefusalNoItem.
+// collapse by itemtype (§3.3 same-itemtype rule, live-test
+// 2026-12-30: one itemtype → the first in pool order; distinct
+// itemtypes refuse naming one representative each); an empty pool of
+// matches falls through to the next; no pool matches → RefusalNoItem.
 func resolveItemFrom(arg string, pools ...[]ItemRef) (*ItemRef, *Refusal) {
 	low := strings.ToLower(arg)
 	for _, pool := range pools {
@@ -405,36 +444,70 @@ func resolveItemFrom(arg string, pools ...[]ItemRef) (*ItemRef, *Refusal) {
 			m := matches[0]
 			return &m, nil
 		default:
-			return nil, ambiguous(matches, func(it ItemRef) string { return it.Name })
+			// §3.3 same-itemtype collapse: several matches sharing
+			// ONE itemtype are one answer for a one-item command —
+			// first in pool order (a second identical command takes
+			// the next copy). Distinct itemtypes still refuse, one
+			// representative per itemtype (the refusal text is
+			// unchanged for real cross-itemtype ties).
+			reps := itemtypeReps(matches)
+			if len(reps) == 1 {
+				first := matches[0]
+				return &first, nil
+			}
+			return nil, ambiguous(reps, func(it ItemRef) string { return it.Name })
 		}
 	}
 	return nil, &Refusal{Text: RefusalNoItem}
 }
 
+// itemtypeReps returns one representative per itemtype in
+// first-occurrence order — the §3.3 same-itemtype collapse core,
+// shared by the single-item resolver (resolveItemFrom) and the D4c/
+// D13 `all` qualifier (resolveItemAllFrom): N copies of one itemtype
+// are one answer, not an ambiguity.
+func itemtypeReps(matches []ItemRef) []ItemRef {
+	seen := map[string]bool{}
+	reps := make([]ItemRef, 0, len(matches))
+	for _, m := range matches {
+		if seen[m.Itemtype] {
+			continue
+		}
+		seen[m.Itemtype] = true
+		reps = append(reps, m)
+	}
+	return reps
+}
+
 // resolveItemAll matches arg for the D4c `all` qualifier (sell/drop):
-// carried first, then ground, collapsing same-itemtype matches — the
-// whole-supply command targets one itemtype, so N copies of it are
-// one answer, not an ambiguity. Several distinct itemtypes refuse
-// naming them; no match anywhere → RefusalNoItem.
+// carried first, then ground — the whole-supply command targets one
+// itemtype, so N copies of it are one answer, not an ambiguity.
+// Several distinct itemtypes refuse naming them; no match anywhere →
+// RefusalNoItem.
 func resolveItemAll(arg string, res Resolver) (*ItemRef, *Refusal) {
 	if res == nil {
 		return nil, &Refusal{Text: RefusalNoItem}
 	}
+	return resolveItemAllFrom(arg, res.Carried(), res.Ground())
+}
+
+// resolveItemAllFrom is resolveItemAll's pool-list form (the §3.3
+// shape, caller-supplied pools): the D13 same-itemtype collapse over
+// the matches — one representative per itemtype in first-occurrence
+// order. `get all <item>` (§3.2) passes the ground pool only (D4b:
+// get never consults the pack); no match in the pools → RefusalNoItem.
+func resolveItemAllFrom(arg string, pools ...[]ItemRef) (*ItemRef, *Refusal) {
 	low := strings.ToLower(arg)
-	seen := map[string]bool{}
-	var reps []ItemRef // one representative per itemtype, carried first
-	for _, pool := range [][]ItemRef{res.Carried(), res.Ground()} {
+	var matches []ItemRef
+	for _, pool := range pools {
 		for _, it := range pool {
-			if seen[it.Itemtype] {
-				continue
-			}
 			if strings.HasPrefix(strings.ToLower(it.Name), low) ||
 				strings.HasPrefix(strings.ToLower(it.Itemtype), low) {
-				seen[it.Itemtype] = true
-				reps = append(reps, it)
+				matches = append(matches, it)
 			}
 		}
 	}
+	reps := itemtypeReps(matches)
 	switch len(reps) {
 	case 0:
 		return nil, &Refusal{Text: RefusalNoItem}
@@ -448,11 +521,12 @@ func resolveItemAll(arg string, res Resolver) (*ItemRef, *Refusal) {
 
 // resolveTarget matches arg against the characters in the room, or
 // resolves self/me where the verb allows it (§3.3). Two-pass (D12
-// §3.12): pass 1 is the unique CI prefix on the display name — any
-// name hit wins and sdesc is never consulted; only on zero name hits
-// does pass 2 match by CI word-prefix on sdesc. Ambiguity in either
-// pass lists each match's listed form (sdesc when set, else display
-// name).
+// §3.12): pass 1 is the unique CI prefix on the display name — the
+// §3.3 article-strip rule (raw prefix OR article-normalized prefix,
+// see namePrefixHit) — and any name hit wins, sdesc is never
+// consulted; only on zero name hits does pass 2 match by CI
+// word-prefix on sdesc. Ambiguity in either pass lists each match's
+// listed form (sdesc when set, else display name).
 func resolveTarget(arg string, v Verb, res Resolver) (*TargetRef, *Refusal) {
 	low := strings.ToLower(arg)
 	if allowsSelf(v) && (low == "self" || low == "me") {
@@ -464,7 +538,7 @@ func resolveTarget(arg string, v Verb, res Resolver) (*TargetRef, *Refusal) {
 	chars := res.Characters()
 	var matches []CharacterRef
 	for _, c := range chars {
-		if strings.HasPrefix(strings.ToLower(c.Name), low) {
+		if namePrefixHit(low, c.Name) {
 			matches = append(matches, c)
 		}
 	}
@@ -485,6 +559,37 @@ func resolveTarget(arg string, v Verb, res Resolver) (*TargetRef, *Refusal) {
 	default:
 		return nil, ambiguous(matches, listedForm)
 	}
+}
+
+// stripArticle is the verbs-package twin of the engine's helper
+// (handlers.go): the string minus a leading "a ", "an " or "the "
+// (case-insensitive, §3.3 article-strip). The strip NEVER empties —
+// len(name) > len(art) — so a bare "a" stays "a" and the normalized
+// branch cannot invent an empty-prefix match: `attack a` keeps
+// exactly today's every-`a…` ambiguity.
+func stripArticle(name string) string {
+	low := strings.ToLower(name)
+	for _, art := range []string{"a ", "an ", "the "} {
+		if strings.HasPrefix(low, art) && len(name) > len(art) {
+			return name[len(art):]
+		}
+	}
+	return name
+}
+
+// namePrefixHit is the §3.3 article-strip name match (pass 1): the
+// raw CI prefix (today's rule, kept verbatim) OR the
+// article-normalized prefix — stripArticle applied to BOTH the arg
+// and the candidate display name, then CI prefix. low is the
+// already-lowercased arg. The rule only ever widens; the ambiguity
+// list and every rendered name keep their listed (article-carrying)
+// forms.
+func namePrefixHit(low, name string) bool {
+	if strings.HasPrefix(strings.ToLower(name), low) {
+		return true
+	}
+	return strings.HasPrefix(strings.ToLower(stripArticle(name)),
+		strings.ToLower(stripArticle(low)))
 }
 
 // sdescWordPrefix reports whether low is a case-insensitive prefix of

@@ -89,10 +89,16 @@ type Door struct {
 // slug and may be absent — route and wild rooms are realm-less
 // (§1.7, §7.2).
 type Room struct {
-	ID          string `json:"id"` // slug
-	Name        string `json:"name"`
-	Realm       string `json:"realm,omitempty"`
-	Kind        Kind   `json:"kind"`
+	ID    string `json:"id"` // slug
+	Name  string `json:"name"`
+	Realm string `json:"realm,omitempty"`
+	Kind  Kind   `json:"kind"`
+	// X and Y are the room's grid cell — required integers (§7.2,
+	// browser-hud GATE 1 A): x east +, y north + (expansion-plan §1
+	// rule 4). Pointers so Validate can tell an absent coordinate
+	// from the legal value 0 — the Exchange sits at (0,0).
+	X           *int   `json:"x"`
+	Y           *int   `json:"y"`
 	Description string `json:"description"`
 	Exits       []Exit `json:"exits"`
 	Flags       Flags  `json:"flags"`

@@ -9,10 +9,12 @@ import (
 	"net"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/lee8oi/peermoor/internal/content"
 	"github.com/lee8oi/peermoor/internal/engine"
 	"github.com/lee8oi/peermoor/internal/event"
 	"github.com/lee8oi/peermoor/internal/render"
@@ -78,6 +80,26 @@ type Affordance struct {
 	Verb  string `json:"verb"`
 	Arg   string `json:"arg"`
 	Label string `json:"label"`
+}
+
+// mapMsg carries the character's known rooms for the browser HUD map
+// (§6.2): a server→client envelope like state/refusal — NOT a §2.4
+// event (the event count stays 30), push-only, no client→server
+// counterpart. Sent once after state on connect and re-sent whole
+// whenever the known set grows (browser-hud GAP 2).
+type mapMsg struct {
+	Kind  string    `json:"kind"`
+	Rooms []mapRoom `json:"rooms"`
+}
+
+// mapRoom is one known room: id, integer grid cell, kind and the
+// announced exits only (direction → target room id).
+type mapRoom struct {
+	ID    string            `json:"id"`
+	X     int               `json:"x"`
+	Y     int               `json:"y"`
+	Kind  string            `json:"kind"`
+	Exits map[string]string `json:"exits"`
 }
 
 type refusalMsg struct {
@@ -306,13 +328,14 @@ func newResumeToken() (string, error) {
 
 // wsConn is one attached browser session on one connection.
 type wsConn struct {
-	conn   *ws.Conn
-	charID string
-	obs    render.Observer
-	token  string // resume token this connection attached/issued
-	sess   *liveSession
-	sink   *engine.Sink // the session's FIFO (§4.8)
-	state  stateMsg     // last state frame sent (§6.2 resend rule)
+	conn     *ws.Conn
+	charID   string
+	obs      render.Observer
+	token    string // resume token this connection attached/issued
+	sess     *liveSession
+	sink     *engine.Sink // the session's FIFO (§4.8)
+	state    stateMsg     // last state frame sent (§6.2 resend rule)
+	mapFrame mapMsg       // last map frame sent (§6.2 growth re-send)
 }
 
 // SetOrigins installs the browser Origin allowlist for /ws (§6.1 —
@@ -613,13 +636,16 @@ func (s *Server) wsEstablish(conn *ws.Conn, account, charID, charName string, re
 		sink:   sink,
 	}
 	wc.state = s.stateMsg(charID, obs)
+	wc.mapFrame = s.mapMsg(charID)
 
 	_ = wsSend(conn, welcomeMsg{Kind: "welcome", Name: account, Token: token, Resumed: resumed})
 	// §6.2 order stands; the lines frame carries the engine's §5.5
 	// placement lines (block + glass in an exchange) — the transport
-	// no longer renders the block itself.
+	// no longer renders the block itself. The map frame follows
+	// state: welcome → lines → state → map (browser-hud GAP 2).
 	_ = wsSend(conn, linesMsg{Kind: "lines", Lines: lines})
 	_ = wsSend(conn, wc.state)
+	_ = wsSend(conn, wc.mapFrame)
 
 	go s.drainWS(wc)
 	return wc
@@ -658,6 +684,14 @@ func (s *Server) drainWS(wc *wsConn) {
 		if !reflect.DeepEqual(next, wc.state) {
 			_ = wsSend(wc.conn, next)
 			wc.state = next
+		}
+		// §6.2 (browser-hud GAP 2): re-send the WHOLE map frame when
+		// the known set grew — same DeepEqual pattern as state. A
+		// known-room re-entry changes nothing and sends nothing.
+		nextMap := s.mapMsg(wc.charID)
+		if !reflect.DeepEqual(nextMap, wc.mapFrame) {
+			_ = wsSend(wc.conn, nextMap)
+			wc.mapFrame = nextMap
 		}
 	}
 }
@@ -708,6 +742,43 @@ func (s *Server) stateMsg(charID string, obs render.Observer) stateMsg {
 	m.XPNext = st.NextXP
 	m.Marks = st.Marks
 	m.Affordances = s.affordances(room, obs)
+	return m
+}
+
+// mapMsg assembles the §6.2 map envelope: the engine's runtime known
+// set for charID (visited ∪ current — the current room is always
+// included, browser-hud §5) with each room's id/x/y/kind and
+// announced exits from the published snapshot's content rooms (§7.2).
+// Nil-safe by construction: a room missing from the snapshot or
+// carrying no coordinates (content rule 13 refuses them at Load; this
+// is belt-and-braces) is skipped rather than emitted as null. The
+// plain-text transport never sees this frame (GATE 2).
+func (s *Server) mapMsg(charID string) mapMsg {
+	m := mapMsg{Kind: "map", Rooms: []mapRoom{}}
+	snap := s.Engine.Published()
+	if snap == nil {
+		return m
+	}
+	known := s.Engine.KnownRooms(charID)
+	if c, ok := snap.Characters[charID]; ok && c.Room != "" && !slices.Contains(known, c.Room) {
+		known = append(known, c.Room)
+	}
+	slices.Sort(known)
+	for _, id := range known {
+		r, ok := snap.Rooms[id]
+		if !ok || r.X == nil || r.Y == nil {
+			continue // unknown or unplaceable room: no frame entry
+		}
+		exits := map[string]string{}
+		for _, x := range r.Exits {
+			if x.State == content.Announced {
+				exits[string(x.Direction)] = x.Target
+			}
+		}
+		m.Rooms = append(m.Rooms, mapRoom{
+			ID: id, X: *r.X, Y: *r.Y, Kind: string(r.Kind), Exits: exits,
+		})
+	}
 	return m
 }
 

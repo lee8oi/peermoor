@@ -42,8 +42,8 @@ func TestValidateBrokenFixture(t *testing.T) {
 		"channels.json":  "[]",
 		"quests.json":    "[]",
 		"rooms.json": `[
- {"id":"exchange","name":"The Exchange","kind":"exchange","description":"d","exits":[],"flags":{"safe":true}},
- {"id":"x","name":"X","kind":"town","description":"d","exits":[]}
+ {"id":"exchange","name":"The Exchange","kind":"exchange","description":"d","x":0,"y":0,"exits":[],"flags":{"safe":true}},
+ {"id":"x","name":"X","kind":"town","description":"d","x":1,"y":1,"exits":[]}
 ]`,
 		"itemtypes.json": `[{"id":"t","name":"t","description":"d","value":-1}]`,
 	}

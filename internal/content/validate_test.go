@@ -6,7 +6,11 @@ import (
 	"testing"
 )
 
-// validWorld is a minimal world that passes all twelve §7.5 rules —
+// intPtr is the required-coordinate shape (§7.5 rule 13: x/y present;
+// 0 is a legal cell, so absence needs a pointer).
+func intPtr(i int) *int { return &i }
+
+// validWorld is a minimal world that passes all thirteen §7.5 rules —
 // the positive case for every rule.
 func validWorld() *World {
 	return &World{
@@ -17,12 +21,14 @@ func validWorld() *World {
 			{
 				ID: "exchange", Name: "The Exchange", Realm: "peermoor",
 				Kind: KindExchange, Description: "d",
+				X: intPtr(0), Y: intPtr(0),
 				Exits: []Exit{{Direction: North, Target: "gate", State: Announced}},
 				Flags: Flags{Safe: true},
 			},
 			{
 				ID: "gate", Name: "The Gate", Realm: "peermoor",
 				Kind: KindGate, Description: "d",
+				X: intPtr(0), Y: intPtr(1),
 				Exits: []Exit{{Direction: South, Target: "exchange", State: Announced}},
 				Flags: Flags{Safe: true},
 			},
@@ -57,9 +63,9 @@ func assertHas(t *testing.T, errs []error, substr string) {
 }
 
 func TestValidateAcceptsValidWorld(t *testing.T) {
-	// Positive case for all twelve rules at once: grammar, uniqueness,
-	// references, symmetry, flags, reachability from exchange,
-	// numbers (factor hp 0).
+	// Positive case for all thirteen rules at once: grammar,
+	// uniqueness, references, symmetry, flags, reachability from
+	// exchange, numbers (factor hp 0), grid (rule 13).
 	if errs := Validate(validWorld()); len(errs) != 0 {
 		t.Fatalf("valid world rejected: %v", errs)
 	}
@@ -78,6 +84,7 @@ func TestValidateRule1Grammar(t *testing.T) {
 	w.Realms = append(w.Realms, Realm{ID: "other", Name: "Other"}) // empty blurb is exempt
 	w.Rooms = append(w.Rooms, Room{
 		ID: "x", Name: "", Kind: "town", Description: "",
+		X: intPtr(5), Y: intPtr(5),
 		Exits: []Exit{
 			{Direction: "up", Target: "exchange", State: "sideways"},
 			{Direction: "up", Target: "gate", State: Announced}, // duplicate direction
@@ -120,11 +127,14 @@ func TestValidateRule2Uniqueness(t *testing.T) {
 	}
 
 	errs := Validate(w)
-	if len(errs) != 5 {
-		t.Fatalf("got %d errors, want exactly the five duplicates: %v", len(errs), errs)
+	// The duplicate gate shares id (rule 2) and cell (rule 13) with
+	// the original: five id duplicates plus one duplicate cell.
+	if len(errs) != 6 {
+		t.Fatalf("got %d errors, want exactly six: %v", len(errs), errs)
 	}
 	assertHas(t, errs, `duplicate realm id "peermoor"`)
 	assertHas(t, errs, `duplicate room id "gate"`)
+	assertHas(t, errs, `rooms "gate" and "gate": duplicate cell (0,1)`)
 	assertHas(t, errs, `duplicate chartype id "factor"`)
 	assertHas(t, errs, `duplicate itemtype id "brass-token"`)
 	assertHas(t, errs, `duplicate quest id "q-dup"`)
@@ -182,6 +192,7 @@ func TestValidateRule5Flags(t *testing.T) {
 	w.Rooms[0].Exits = append(w.Rooms[0].Exits, Exit{Direction: South, Target: "yard", State: Announced})
 	w.Rooms = append(w.Rooms, Room{
 		ID: "yard", Name: "The Yard", Kind: KindWild, Description: "d",
+		X: intPtr(0), Y: intPtr(-1), // south of exchange, per the new exit
 		Exits: []Exit{{Direction: North, Target: "exchange", State: Announced}},
 		Flags: Flags{Safe: true},
 	})
@@ -211,6 +222,7 @@ func TestValidateRule6Reachability(t *testing.T) {
 		w := validWorld()
 		w.Rooms = append(w.Rooms, Room{
 			ID: "lost", Name: "The Lost", Kind: KindWild, Description: "d",
+			X: intPtr(5), Y: intPtr(5),
 		})
 		errs := Validate(w)
 		if len(errs) != 1 {
@@ -224,6 +236,7 @@ func TestValidateRule6Reachability(t *testing.T) {
 		w.Rooms[0].Exits = append(w.Rooms[0].Exits, Exit{Direction: East, Target: "vault", State: Withdrawn})
 		w.Rooms = append(w.Rooms, Room{
 			ID: "vault", Name: "The Vault", Kind: KindWild, Description: "d",
+			X: intPtr(1), Y: intPtr(0), // east of exchange, per its west exit
 			Exits: []Exit{{Direction: West, Target: "exchange", State: Withdrawn}},
 		})
 		errs := Validate(w)
@@ -308,17 +321,21 @@ func TestValidateRuleOrder(t *testing.T) {
 			{
 				ID: "exchange", Name: "The Exchange", Realm: "peermoor",
 				Kind: KindExchange, Description: "d",
+				X: intPtr(0), Y: intPtr(0),
 				Exits: []Exit{
 					{Direction: North, Target: "gate", State: Announced},   // rule 4: no reverse
 					{Direction: East, Target: "nowhere", State: Announced}, // rule 3
 				},
 				Flags: Flags{Safe: true},
 			},
-			{ID: "gate", Name: "The Gate", Realm: "peermoor", Kind: KindGate, Description: "d", Flags: Flags{Safe: true}},
-			{ID: "bad", Name: "Bad", Realm: "peermoor", Kind: "town", Description: "d"}, // rules 1 + 6
-			{ID: "wild1", Name: "Wild", Realm: "peermoor", Kind: KindRoute, Description: "d", // rules 5 + 6
-				Flags: Flags{Safe: true}},
-			{ID: "lost", Name: "Lost", Realm: "peermoor", Kind: KindWild, Description: "d"}, // rule 6
+			{ID: "gate", Name: "The Gate", Realm: "peermoor", Kind: KindGate, Description: "d", Flags: Flags{Safe: true},
+				X: intPtr(0), Y: intPtr(1)},
+			{ID: "bad", Name: "Bad", Realm: "peermoor", Kind: "town", Description: "d", // rules 1 + 6
+				X: intPtr(2), Y: intPtr(0)},
+			{ID: "wild1", Name: "Wild", Realm: "peermoor", Kind: KindRoute, Description: "d", // rules 5 + 6 + 13
+				Flags: Flags{Safe: true}, X: intPtr(2), Y: intPtr(0)}, // shares bad's cell
+			{ID: "lost", Name: "Lost", Realm: "peermoor", Kind: KindWild, Description: "d", // rule 6
+				X: intPtr(3), Y: intPtr(0)},
 		},
 		Itemtypes: []Itemtype{
 			{ID: "token", Name: "a token", Description: "d", Value: -1}, // rule 7
@@ -326,8 +343,10 @@ func TestValidateRuleOrder(t *testing.T) {
 	}
 
 	errs := Validate(w)
-	if len(errs) != 9 {
-		t.Fatalf("got %d errors, want 9: %v", len(errs), errs)
+	// One per rule 1–7 (rule 6 contributes three rooms) plus rule 13's
+	// duplicate cell: 9 + 1.
+	if len(errs) != 10 {
+		t.Fatalf("got %d errors, want 10: %v", len(errs), errs)
 	}
 	markers := []string{
 		`invalid kind`,       // 1
@@ -337,6 +356,7 @@ func TestValidateRuleOrder(t *testing.T) {
 		`safe flag on kind`,  // 5
 		`not reachable`,      // 6
 		`must be >= 0`,       // 7
+		`duplicate cell`,     // 13
 	}
 	last := -1
 	for _, m := range markers {
@@ -360,8 +380,8 @@ func TestValidateRuleOrder(t *testing.T) {
 func TestLoadRefusesBrokenWorld(t *testing.T) {
 	dir := writeContent(t, map[string]string{
 		"rooms.json": `[
- {"id":"exchange","name":"The Exchange","kind":"exchange","description":"d","exits":[],"flags":{"safe":true}},
- {"id":"x","name":"X","kind":"town","description":"d","exits":[]}
+ {"id":"exchange","name":"The Exchange","kind":"exchange","description":"d","x":0,"y":0,"exits":[],"flags":{"safe":true}},
+ {"id":"x","name":"X","kind":"town","description":"d","x":1,"y":1,"exits":[]}
 ]`,
 		"itemtypes.json": `[{"id":"t","name":"t","description":"d","value":-1}]`,
 	})
@@ -418,7 +438,8 @@ func TestValidateRule3SchedulePair(t *testing.T) {
 	w.Rooms = append(w.Rooms, Room{
 		ID: "yard", Name: "The Yard", Realm: "peermoor", Kind: KindWild,
 		Description: "d",
-		Exits:       []Exit{{Direction: North, Target: "gate", State: Announced}},
+		X:           intPtr(5), Y: intPtr(5), // off-grid on purpose: the fixture's exit cannot sit adjacent (see rule 13)
+		Exits: []Exit{{Direction: North, Target: "gate", State: Announced}},
 	})
 	w.Chartypes[0].Room = "exchange"
 	w.Chartypes[0].Schedule = []string{"exchange", "gate", "yard"}
@@ -925,7 +946,6 @@ func TestValidateRule11DoorKey(t *testing.T) {
 // (Id slug, uniqueness and name are rules 1 and 2; unknown keys and
 // the repeatable bool are decode-time §7.1.)
 func TestValidateRule12Quests(t *testing.T) {
-	intPtr := func(i int) *int { return &i }
 	// The positive base: one full quest (§9.2 example shape) plus a
 	// minimal one — no reward, no count, repeatable absent.
 	questWorld := func() *World {
@@ -1006,4 +1026,115 @@ func TestValidateRule12Quests(t *testing.T) {
 			}
 		})
 	}
+}
+
+// GATE 1 A §7.5 rule 13 (browser-hud.md §4): x/y present on every
+// room, one room per cell, every exit's target on the adjacent cell
+// per expansion-plan §1 rule 4 (north y+1, south y−1, east x+1,
+// west x−1). Failing cases live here: Load runs Validate before the
+// engine starts, so a grid violation refuses boot, not a serve path.
+func TestValidateRule13Grid(t *testing.T) {
+	t.Run("missing x", func(t *testing.T) {
+		w := validWorld()
+		w.Rooms[0].X = nil
+		assertHas(t, Validate(w), `room "exchange": missing x`)
+	})
+	t.Run("missing y", func(t *testing.T) {
+		w := validWorld()
+		w.Rooms[1].Y = nil
+		assertHas(t, Validate(w), `room "gate": missing y`)
+	})
+	t.Run("zero is a legal cell", func(t *testing.T) {
+		// (0,0) is the Exchange's own cell: absence must never be
+		// confused with the value 0.
+		w := validWorld()
+		w.Rooms[0].X, w.Rooms[0].Y = intPtr(0), intPtr(0)
+		if errs := Validate(w); len(errs) != 0 {
+			t.Fatalf("exchange at (0,0) refused: %v", errs)
+		}
+	})
+	t.Run("duplicate cell", func(t *testing.T) {
+		w := validWorld()
+		w.Rooms = append(w.Rooms, Room{
+			ID: "clone", Name: "The Clone", Kind: KindWild, Description: "d",
+			X: intPtr(0), Y: intPtr(1), // gate's cell
+		})
+		assertHas(t, Validate(w), `rooms "gate" and "clone": duplicate cell (0,1)`)
+	})
+
+	// The rule-4 math per direction: the target on the demanded cell
+	// is accepted; the same direction with the target one cell further
+	// off (or diagonal) is refused.
+	cases := []struct {
+		dir   Direction
+		gate  [2]int // gate's cell, exchange fixed at (0,0)
+		valid bool
+	}{
+		{North, [2]int{0, 1}, true},
+		{South, [2]int{0, -1}, true},
+		{East, [2]int{1, 0}, true},
+		{West, [2]int{-1, 0}, true},
+		{North, [2]int{0, 2}, false}, // y+2, not y+1
+		{South, [2]int{0, -2}, false},
+		{East, [2]int{2, 0}, false},
+		{West, [2]int{-2, 0}, false},
+		{North, [2]int{1, 1}, false}, // diagonal
+	}
+	for _, tc := range cases {
+		name := string(tc.dir)
+		if tc.valid {
+			name += " adjacent"
+		} else {
+			name += " off cell"
+		}
+		t.Run(name, func(t *testing.T) {
+			w := validWorld()
+			w.Rooms[0].Exits = []Exit{{Direction: tc.dir, Target: "gate", State: Announced}}
+			w.Rooms[1].Exits = []Exit{{Direction: opposite(tc.dir), Target: "exchange", State: Announced}}
+			w.Rooms[1].X, w.Rooms[1].Y = intPtr(tc.gate[0]), intPtr(tc.gate[1])
+			errs := Validate(w)
+			if tc.valid {
+				if len(errs) != 0 {
+					t.Fatalf("adjacent %s refused: %v", tc.dir, errs)
+				}
+				return
+			}
+			assertHas(t, errs, `exit "`+string(tc.dir)+`" to "gate": target not adjacent`)
+		})
+	}
+}
+
+// A missing coordinate refuses Load as a ValidationError (rule 13(a)
+// through the Load gate), and a non-integer coordinate refuses at
+// decode — x/y are integers (§7.2), so 1.5 never reaches Validate.
+func TestLoadRefusesBadCoords(t *testing.T) {
+	t.Run("missing y", func(t *testing.T) {
+		dir := writeContent(t, map[string]string{
+			"rooms.json": `[
+ {"id":"exchange","name":"The Exchange","kind":"exchange","description":"d","x":0,"y":0,"exits":[],"flags":{"safe":true}},
+ {"id":"gate","name":"The Gate","kind":"gate","description":"d","x":0,"exits":[],"flags":{"safe":true}}
+]`,
+		})
+		_, err := Load(dir)
+		if err == nil {
+			t.Fatal("room without y: Load succeeded, want refusal")
+		}
+		var ve ValidationError
+		if !errors.As(err, &ve) {
+			t.Fatalf("error type = %T, want ValidationError", err)
+		}
+		assertHas(t, ve.Errs, `room "gate": missing y`)
+	})
+	t.Run("non-integer x", func(t *testing.T) {
+		dir := writeContent(t, map[string]string{
+			"rooms.json": `[{"id":"exchange","name":"The Exchange","kind":"exchange","description":"d","x":1.5,"y":0,"exits":[],"flags":{"safe":true}}]`,
+		})
+		_, err := Load(dir)
+		if err == nil {
+			t.Fatal("fractional x: Load succeeded, want a decode refusal")
+		}
+		if !strings.Contains(err.Error(), "cannot unmarshal") {
+			t.Errorf("Load = %v, want a json unmarshal refusal", err)
+		}
+	})
 }

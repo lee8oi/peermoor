@@ -20,15 +20,15 @@ var wantTable = []Verb{
 	{Name: "channel", ArgShape: ArgText, Guild: GuildSocial, Summary: "join, leave, or list channels"},
 	{Name: "mail", ArgShape: ArgText, Guild: GuildSocial, Summary: "list, read, or send player mail"},
 	{Name: "sdesc", ArgShape: ArgText, Guild: GuildSelf, Summary: "set or show your short description"},
-	{Name: "inventory", Aliases: []string{"i"}, ArgShape: ArgNone, Guild: GuildItems, Summary: "list what you carry"},
+	{Name: "inventory", Aliases: []string{"i", "inv"}, ArgShape: ArgNone, Guild: GuildItems, Summary: "list what you carry"},
 	{Name: "get", Aliases: []string{"take"}, ArgShape: ArgItem, Targets: []TargetKind{TargetItem}, Guild: GuildItems, Summary: "pick up an item"},
 	{Name: "drop", ArgShape: ArgItem, Targets: []TargetKind{TargetItem}, Guild: GuildItems, Summary: "put an item on the ground"},
-	{Name: "attack", Aliases: []string{"kill"}, ArgShape: ArgTarget, Targets: []TargetKind{TargetCharacter}, Guild: GuildCombat, Summary: "fight a character in the room"},
+	{Name: "attack", Aliases: []string{"kill", "a"}, ArgShape: ArgTarget, Targets: []TargetKind{TargetCharacter}, Guild: GuildCombat, Summary: "fight a character in the room"},
 	{Name: "flee", ArgShape: ArgNone, Guild: GuildCombat, Summary: "leave a fight"},
 	{Name: "status", Aliases: []string{"hp"}, ArgShape: ArgNone, Guild: GuildSelf, Summary: "show your condition"},
 	{Name: "help", Aliases: []string{"?"}, ArgShape: ArgWord, Guild: GuildSelf, Summary: "list verbs, or one verb's usage"},
 	{Name: "sell", ArgShape: ArgItem, Targets: []TargetKind{TargetItem}, Guild: GuildTrade, Summary: "sell an item to the broker"},
-	{Name: "list", ArgShape: ArgNone, Guild: GuildTrade, Summary: "see what the broker buys"},
+	{Name: "list", ArgShape: ArgNone, Guild: GuildTrade, Summary: "see what the broker buys and sells"},
 	{Name: "buy", ArgShape: ArgText, Guild: GuildTrade, Summary: "buy an item from the broker"},
 	{Name: "who", ArgShape: ArgNone, Guild: GuildSocial, Summary: "list attached characters"},
 	{Name: "quit", ArgShape: ArgNone, Guild: GuildSelf, Summary: "end the session"},
@@ -48,15 +48,16 @@ var wantTable = []Verb{
 	{Name: "unlock", ArgShape: ArgWord, Guild: GuildMovement, Summary: "unlock a keyed door with its key"},
 	{Name: "pick", ArgShape: ArgWord, Guild: GuildMovement, Summary: "pick a lock — always refused"},
 	{Name: "abandon", ArgShape: ArgText, Guild: GuildSelf, Summary: "abandon an accepted commission"},
+	{Name: "inspect", ArgShape: ArgText, Guild: GuildItems, Summary: "examine an item — description and value"},
 }
 
 func TestSliceTableMatchesDoc(t *testing.T) {
-	if len(wantTable) != 40 {
-		t.Fatalf("wantTable has %d entries, §3.2 defines 40", len(wantTable))
+	if len(wantTable) != 41 {
+		t.Fatalf("wantTable has %d entries, §3.2 defines 41", len(wantTable))
 	}
 	got := Default.Verbs()
-	if len(got) != 40 {
-		t.Fatalf("Default has %d verbs, want 40", len(got))
+	if len(got) != 41 {
+		t.Fatalf("Default has %d verbs, want 41", len(got))
 	}
 	for i, w := range wantTable {
 		g := got[i]
@@ -105,8 +106,10 @@ func TestLookupNameAndAliasCaseInsensitive(t *testing.T) {
 		"look": "look", "l": "look", "LOOK": "look", "L": "look",
 		"go": "go", "n": "go", "N": "go", "s": "go", "e": "go", "w": "go",
 		"inventory": "inventory", "i": "inventory", "I": "inventory",
+		"inv": "inventory", "INV": "inventory",
 		"get": "get", "take": "get", "TAKE": "get",
 		"attack": "attack", "kill": "attack",
+		"a": "attack", "A": "attack",
 		"status": "status", "hp": "status",
 		"help": "help", "?": "help",
 	}

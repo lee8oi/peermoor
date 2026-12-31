@@ -24,11 +24,12 @@ talk:
 items:
   drop - put an item on the ground
   get (take) - pick up an item
-  inventory (i) - list what you carry
+  inspect - examine an item — description and value
+  inventory (i, inv) - list what you carry
   put - put <item> in <container>
   use - consume a consumable in your pack
 combat:
-  attack (kill) - fight a character in the room
+  attack (kill, a) - fight a character in the room
   flee - leave a fight
 self:
   abandon - abandon an accepted commission
@@ -43,7 +44,7 @@ self:
   time - show the world clock
 trade:
   buy - buy an item from the broker
-  list - see what the broker buys
+  list - see what the broker buys and sells
   sell - sell an item to the broker
 social:
   away - set or clear your away message
@@ -65,15 +66,15 @@ func TestHelpListsAllGrouped(t *testing.T) {
 		t.Errorf("listing mismatch:\ngot:\n%s\nwant:\n%s", out, wantHelpListing)
 	}
 
-	// All 40 verbs appear exactly once as a listed entry.
+	// All 41 verbs appear exactly once as a listed entry.
 	listed := 0
 	for _, line := range strings.Split(out, "\n") {
 		if strings.HasPrefix(line, "  ") {
 			listed++
 		}
 	}
-	if listed != 40 {
-		t.Errorf("listed %d verbs, want 40", listed)
+	if listed != 41 {
+		t.Errorf("listed %d verbs, want 41", listed)
 	}
 }
 
@@ -125,6 +126,7 @@ func TestHelpSingleVerb(t *testing.T) {
 		{"l", "look around the room, or at a keyword or exit\nusage: look <word>"},
 		{"say", "speak to the room\nusage: say <text>"},
 		{"buy", "buy an item from the broker\nusage: buy <text>"},
+		{"inspect", "examine an item — description and value\nusage: inspect <text>"},
 		{"get", "pick up an item\nusage: get <item>"},
 		{"take", "pick up an item\nusage: get <item>"},
 		{"attack", "fight a character in the room\nusage: attack <target>"},

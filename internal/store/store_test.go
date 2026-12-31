@@ -14,13 +14,16 @@ import (
 	"github.com/lee8oi/peermoor/internal/content"
 )
 
+// intPtr is the required-coordinate shape (content rule 13).
+func intPtr(i int) *int { return &i }
+
 // testWorld is a minimal valid content world for reference checks.
 func testWorld() *content.World {
 	return &content.World{
 		Rooms: []content.Room{
-			{ID: "exchange", Name: "The Exchange", Kind: content.KindExchange, Description: "d"},
-			{ID: "gate", Name: "The Gate", Kind: content.KindGate, Description: "d"},
-			{ID: "cut", Name: "The Cut", Kind: content.KindWild, Description: "d"},
+			{ID: "exchange", Name: "The Exchange", Kind: content.KindExchange, Description: "d", X: intPtr(0), Y: intPtr(0)},
+			{ID: "gate", Name: "The Gate", Kind: content.KindGate, Description: "d", X: intPtr(0), Y: intPtr(1)},
+			{ID: "cut", Name: "The Cut", Kind: content.KindWild, Description: "d", X: intPtr(1), Y: intPtr(0)},
 		},
 		Chartypes: []content.Chartype{
 			{ID: "factor", Name: "the broker", Description: "d"},

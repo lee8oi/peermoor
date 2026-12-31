@@ -4,7 +4,7 @@ package engine
 // get merge / multi-copy, unit grain, sell all / drop all, use-one-unit,
 // cap 100, inventory (xN), qty persistence. Every DONE assertion in
 // tasks/pending/087.md gets a test here (counts ride the existing
-// 40-verb / 30-event pins).
+// 41-verb / 30-event pins).
 
 import (
 	"testing"
@@ -31,9 +31,18 @@ func stackFixture(t *testing.T, seed uint64) (*Engine, *Sink) {
 	return e, sink
 }
 
-// heldStack finds alice's held brass-token record (nil when none).
+// heldStack finds alice's first held brass-token record (nil when
+// none) — a fixture lookup, deliberately independent of the
+// production first-with-room rule: a full stack is still her held
+// stack (TestStackCapMergeRefused asserts it stays untouched).
 func heldStack(e *Engine) *store.Item {
-	return e.findHeldStack("ch_aaa", "brass-token")
+	for i := range e.st.Items {
+		it := &e.st.Items[i]
+		if it.Holder == "ch_aaa" && it.Itemtype == "brass-token" {
+			return it
+		}
+	}
+	return nil
 }
 
 // groundBrass puts a fresh brass-token on the exchange ground.
@@ -441,9 +450,10 @@ func TestStackUseOneUnit(t *testing.T) {
 	})
 }
 
-// DONE: buy still one instance per command, quantity 1 — and a bought
-// stackable copy merges into a held stack (Q3a pin: the pin counts
-// instance creations; shop.transaction quantity stays 1 for buy).
+// DONE: the §1 quantity form's plain case (N = 1) still ships one
+// receiving record and quantity 1 — the old Q3a pin survives as the
+// quantity-1 case — and a bought stackable copy merges into a held
+// stack with room (fill-and-spill, §4.2 buy clause).
 func TestStackBuyQ3aPinAndMerge(t *testing.T) {
 	t.Run("buy one instance quantity 1", func(t *testing.T) {
 		e, sink := stackFixture(t, 118)
@@ -584,6 +594,53 @@ func TestStackGetFromContainerMerges(t *testing.T) {
 	if e.itemByID("i_in") != nil {
 		t.Errorf("container record still present after merge")
 	}
+}
+
+// First-held-stack-with-room (the §1 helper fix): a full first stack
+// never blocks a merge into a second stack with room — `get` fills
+// the second — while every stack full still refuses at the §4.2 cap
+// (both copies kept).
+func TestStackFirstWithRoomAndGetCap(t *testing.T) {
+	t.Run("get merges into second stack with room", func(t *testing.T) {
+		e, sink := stackFixture(t, 140)
+		e.st.Items = append(e.st.Items,
+			store.Item{ID: "i_full", Itemtype: "brass-token", Holder: "ch_aaa", Qty: 100},
+			store.Item{ID: "i_room", Itemtype: "brass-token", Holder: "ch_aaa", Qty: 3},
+		)
+		groundBrass(e, "i_ground")
+
+		runLine(t, e, sink, "get brass")
+		ev := firstEvent(t, sink) // item.acquired
+		if ev.Type != event.TypeItemAcquired || ev.Subject.ID != "i_room" {
+			t.Errorf("acquired = %+v, want subject i_room (first stack with room)", ev)
+		}
+		if it := e.itemByID("i_full"); it == nil || qtyOf(it) != 100 {
+			t.Errorf("full stack = %+v, want untouched qty 100", it)
+		}
+		if it := e.itemByID("i_room"); it == nil || qtyOf(it) != 4 {
+			t.Errorf("second stack = %+v, want qty 4 (3 + 1)", it)
+		}
+		if g := e.itemByID("i_ground"); g != nil {
+			t.Errorf("ground copy = %+v, want merged away", g)
+		}
+	})
+
+	t.Run("get refuses when every stack is full", func(t *testing.T) {
+		e, sink := stackFixture(t, 141)
+		e.st.Items = append(e.st.Items,
+			store.Item{ID: "i_full1", Itemtype: "brass-token", Holder: "ch_aaa", Qty: 100},
+			store.Item{ID: "i_full2", Itemtype: "brass-token", Holder: "ch_aaa", Qty: 100},
+		)
+		groundBrass(e, "i_ground")
+
+		runLine(t, e, sink, "get brass")
+		if got := <-sink.C(); got.Refusal != refusalStackCap {
+			t.Fatalf("cap refusal = %+v, want %q", got, refusalStackCap)
+		}
+		if g := e.itemByID("i_ground"); g == nil || g.Room != "exchange" {
+			t.Errorf("ground copy = %+v, want kept on the ground", g)
+		}
+	})
 }
 
 func countPtr(n int) *int { return &n }

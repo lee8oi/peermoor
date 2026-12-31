@@ -20,7 +20,7 @@ func (e ValidationError) Error() string {
 	return strings.Join(lines, "\n")
 }
 
-// Validate checks w against the twelve §7.5 rules and returns every
+// Validate checks w against the thirteen §7.5 rules and returns every
 // error it finds, in rule order — never stopping at the first. It is
 // pure over *World: no I/O, so both Load and the builder command can
 // call it. An empty result means the world is valid; a world with any
@@ -42,6 +42,83 @@ func Validate(w *World) []error {
 	errs = append(errs, ruleItemBehaviour(w)...) // 10
 	errs = append(errs, ruleDoor(w)...)          // 11
 	errs = append(errs, ruleQuests(w)...)        // 12
+	errs = append(errs, ruleGrid(w)...)          // 13
+	return errs
+}
+
+// ruleGrid: §7.5 rule 13 (browser-hud GATE 1 A, expansion-plan §1
+// rule 4) — every room carries integer x and y (a missing coordinate
+// is an error; 0 is a legal cell — the Exchange sits at (0,0) — so
+// absence must be visible to Validate), no two rooms share a cell,
+// and every exit's target sits on the adjacent cell (north y+1,
+// south y−1, east x+1, west x−1). Exits to unknown targets are left
+// to rule 3; exits with an invalid direction are left to rule 1; a
+// room missing either coordinate is reported by the presence pass
+// and skips the adjacency pass.
+func ruleGrid(w *World) []error {
+	var errs []error
+
+	// (a) presence: x and y on every room.
+	for i := range w.Rooms {
+		r := &w.Rooms[i]
+		if r.X == nil {
+			errs = append(errs, fmt.Errorf("room %q: missing x", r.ID))
+		}
+		if r.Y == nil {
+			errs = append(errs, fmt.Errorf("room %q: missing y", r.ID))
+		}
+	}
+
+	// (b) one room per cell.
+	seen := map[[2]int]string{}
+	for i := range w.Rooms {
+		r := &w.Rooms[i]
+		if r.X == nil || r.Y == nil {
+			continue
+		}
+		cell := [2]int{*r.X, *r.Y}
+		if first, ok := seen[cell]; ok {
+			errs = append(errs, fmt.Errorf("rooms %q and %q: duplicate cell (%d,%d)",
+				first, r.ID, *r.X, *r.Y))
+			continue
+		}
+		seen[cell] = r.ID
+	}
+
+	// (c) every exit's target sits on the adjacent cell.
+	byID := map[string]*Room{}
+	for i := range w.Rooms {
+		byID[w.Rooms[i].ID] = &w.Rooms[i]
+	}
+	for i := range w.Rooms {
+		r := &w.Rooms[i]
+		if r.X == nil || r.Y == nil {
+			continue
+		}
+		for _, e := range r.Exits {
+			t, ok := byID[e.Target]
+			if !ok || t.X == nil || t.Y == nil {
+				continue // rule 3 (unknown target) / presence (missing coords)
+			}
+			var dx, dy int
+			switch e.Direction {
+			case North:
+				dx, dy = 0, 1
+			case South:
+				dx, dy = 0, -1
+			case East:
+				dx, dy = 1, 0
+			case West:
+				dx, dy = -1, 0
+			default:
+				continue // rule 1 reports the invalid direction
+			}
+			if *t.X != *r.X+dx || *t.Y != *r.Y+dy {
+				errs = append(errs, fmt.Errorf("room %q: exit %q to %q: target not adjacent",
+					r.ID, e.Direction, e.Target))
+			}
+		}
+	}
 	return errs
 }
 

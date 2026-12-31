@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lee8oi/peermoor/internal/engine"
+	"github.com/lee8oi/peermoor/internal/event"
 	"github.com/lee8oi/peermoor/internal/store"
 	ws "github.com/lee8oi/websockets"
 )
@@ -67,21 +69,23 @@ func readFrame(t *testing.T, conn *ws.Conn) map[string]any {
 	return m
 }
 
-// loginWS walks the welcome → lines → state sequence (§6.2), then
-// consumes the session's own session.connected event frame — §4.14.3
-// room audience includes the actor's self view, and the renderer's
-// actor line is "—" (no lines frame follows it).
+// loginWS walks the welcome → lines → state → map sequence (§6.2),
+// then consumes the session's own session.connected event frame —
+// §4.14.3 room audience includes the actor's self view, and the
+// renderer's actor line is "—" (no lines frame follows it).
 func loginWS(t *testing.T, conn *ws.Conn, name, password string) (welcome, lines, state map[string]any) {
 	t.Helper()
 	sendFrame(t, conn, map[string]any{"kind": "login", "name": name, "password": password})
 	welcome = readFrame(t, conn)
 	lines = readFrame(t, conn)
 	state = readFrame(t, conn)
+	mp := readFrame(t, conn)
+	wantKind(t, mp, "map") // §6.2: the map frame follows state
 	ev := readFrame(t, conn)
 	wantKind(t, ev, "event")
 	inner, _ := ev["event"].(map[string]any)
 	if inner["type"] != "session.connected" {
-		t.Errorf("4th frame = %v, want session.connected", inner["type"])
+		t.Errorf("5th frame = %v, want session.connected", inner["type"])
 	}
 	return welcome, lines, state
 }
@@ -91,6 +95,23 @@ func wantKind(t *testing.T, m map[string]any, kind string) {
 	if m["kind"] != kind {
 		t.Fatalf("frame kind = %v, want %q (frame: %v)", m["kind"], kind, m)
 	}
+}
+
+// mapRoomIDs pulls the id list out of a map frame, in payload order.
+func mapRoomIDs(t *testing.T, m map[string]any) []string {
+	t.Helper()
+	wantKind(t, m, "map")
+	rooms, ok := m["rooms"].([]any)
+	if !ok {
+		t.Fatalf("map frame has no rooms array: %v", m)
+	}
+	out := make([]string, 0, len(rooms))
+	for _, r := range rooms {
+		rm, _ := r.(map[string]any)
+		id, _ := rm["id"].(string)
+		out = append(out, id)
+	}
+	return out
 }
 
 func TestWSLoginOrderingAndState(t *testing.T) {
@@ -562,7 +583,9 @@ func TestWSRoomEventOverSharedSink(t *testing.T) {
 }
 
 // TestWSStateResendOnMove pins §6.2's resend rule: moving changes the
-// room, so a state frame follows the movement events.
+// room, so a state frame follows the movement events — and the first
+// entry into an unvisited room re-sends the whole map frame after it
+// (browser-hud GAP 2).
 func TestWSStateResendOnMove(t *testing.T) {
 	st := newStubStore()
 	st.accounts["alice"] = "secret"
@@ -573,9 +596,10 @@ func TestWSStateResendOnMove(t *testing.T) {
 
 	sendFrame(t, conn, map[string]any{"kind": "input", "line": "go north"})
 
-	// Drain: room.left event → state (room already changed) →
-	// room.entered event → the actor's line. The next state would be
-	// identical and is not sent.
+	// Drain: room.left event → state (room already changed) → map
+	// (known set grew: gate + spur) → room.entered event → the
+	// actor's line. The next state would be identical and is not
+	// sent; the next map would be identical and is not sent.
 	left := readFrame(t, conn)
 	wantKind(t, left, "event")
 	inner, _ := left["event"].(map[string]any)
@@ -586,6 +610,11 @@ func TestWSStateResendOnMove(t *testing.T) {
 	wantKind(t, state, "state")
 	if state["room"] != "spur" {
 		t.Errorf("resent state room = %v, want spur", state["room"])
+	}
+	mp := readFrame(t, conn)
+	wantKind(t, mp, "map")
+	if rooms := mapRoomIDs(t, mp); strings.Join(rooms, ",") != "gate,spur" {
+		t.Errorf("grown map rooms = %v, want [gate spur]", rooms)
 	}
 	entered := readFrame(t, conn)
 	wantKind(t, entered, "event")
@@ -607,6 +636,163 @@ func TestWSStateResendOnMove(t *testing.T) {
 	bs, _ := block["lines"].([]any)
 	if len(bs) < 2 || bs[0] != "" || bs[1] != "The Spur" {
 		t.Errorf("arrival block frame = %v, want [\"\" The Spur …]", bs)
+	}
+}
+
+// TestWSMapKnownSetLifecycle pins browser-hud GAP 2 end to end: the
+// welcome → lines → state → map connect sequence with the placement
+// room as the only known room, no map re-send on a known-room
+// re-entry, and the known set surviving a reconnect within the same
+// process (the GATE 3 restart wipe lives in the engine test).
+func TestWSMapKnownSetLifecycle(t *testing.T) {
+	st := newStubStore()
+	st.accounts["alice"] = "secret"
+	_, ts := wsTestServer(t, st, aliceAt("gate"))
+
+	conn := dialWS(t, ts)
+	sendFrame(t, conn, map[string]any{"kind": "login", "name": "alice", "password": "secret"})
+	welcome := readFrame(t, conn)
+	wantKind(t, welcome, "welcome")
+	lines := readFrame(t, conn)
+	wantKind(t, lines, "lines")
+	state := readFrame(t, conn)
+	wantKind(t, state, "state")
+	if state["room"] != "gate" {
+		t.Errorf("state room = %v, want gate", state["room"])
+	}
+	// The map frame follows state — the connect sequence order
+	// (§6.2): welcome → lines → state → map.
+	mp := readFrame(t, conn)
+	wantKind(t, mp, "map")
+	rooms, _ := mp["rooms"].([]any)
+	if len(rooms) != 1 {
+		t.Fatalf("connect map rooms = %v, want exactly the placement room", mp["rooms"])
+	}
+	gate, _ := rooms[0].(map[string]any)
+	// Exact §6.2 field set per room: id, x, y, kind, exits.
+	want := map[string]bool{"id": true, "x": true, "y": true, "kind": true, "exits": true}
+	for k := range gate {
+		if !want[k] {
+			t.Errorf("unexpected map room field %q", k)
+		}
+	}
+	for k := range want {
+		if _, ok := gate[k]; !ok {
+			t.Errorf("missing map room field %q", k)
+		}
+	}
+	if gate["id"] != "gate" || gate["x"] != float64(0) || gate["y"] != float64(1) ||
+		gate["kind"] != "gate" {
+		t.Errorf("placement room = %v, want id=gate x=0 y=1 kind=gate", gate)
+	}
+	exits, _ := gate["exits"].(map[string]any)
+	if exits["north"] != "spur" || exits["south"] != "exchange" {
+		t.Errorf("gate exits = %v, want north→spur south→exchange", exits)
+	}
+	// The session.connected event follows the connect sequence.
+	ev := readFrame(t, conn)
+	wantKind(t, ev, "event")
+
+	// Growth: first entry into the unvisited spur re-sends the whole
+	// frame (frame order pinned in TestWSStateResendOnMove) — here
+	// only the reads, to land on the no-growth case after it.
+	sendFrame(t, conn, map[string]any{"kind": "input", "line": "go north"})
+	_ = readFrame(t, conn) // room.left
+	stGrew := readFrame(t, conn)
+	wantKind(t, stGrew, "state")
+	_ = readFrame(t, conn) // map (growth: gate + spur)
+	_ = readFrame(t, conn) // room.entered
+	_ = readFrame(t, conn) // "You go north."
+	_ = readFrame(t, conn) // arrival block
+
+	// No growth: re-entering a known room sends no map frame — the
+	// very next frame after state is room.entered, not map.
+	sendFrame(t, conn, map[string]any{"kind": "input", "line": "go south"})
+	left := readFrame(t, conn)
+	wantKind(t, left, "event")
+	stBack := readFrame(t, conn)
+	wantKind(t, stBack, "state")
+	if stBack["room"] != "gate" {
+		t.Errorf("state after re-entry = %v, want gate", stBack["room"])
+	}
+	entered := readFrame(t, conn)
+	wantKind(t, entered, "event")
+	inner, _ := entered["event"].(map[string]any)
+	if inner["type"] != "room.entered" {
+		t.Errorf("frame after state = %v, want room.entered (no map re-send)", inner["type"])
+	}
+	_ = conn.Close()
+
+	// Reconnect within the same process: the known set survives and
+	// the full sequence carries it (browser-hud §5: reconnect →
+	// state + map rebuilt from engine runtime).
+	var conn2 *ws.Conn
+	var m map[string]any
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		conn2, m = tryAttach(t, ts, welcome["token"].(string))
+		if m["kind"] != "error" {
+			break
+		}
+		if m["text"] != "session in use" {
+			t.Fatalf("attach failed: %v", m)
+		}
+		_ = conn2.Close()
+		if time.Now().After(deadline) {
+			t.Fatal("token never released after first connection closed")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	wantKind(t, m, "welcome")
+	_ = readFrame(t, conn2) // lines
+	st2 := readFrame(t, conn2)
+	wantKind(t, st2, "state")
+	mp2 := readFrame(t, conn2)
+	if rooms := mapRoomIDs(t, mp2); strings.Join(rooms, ",") != "gate,spur" {
+		t.Errorf("reconnect map rooms = %v, want [gate spur] (set survives)", rooms)
+	}
+}
+
+// TestWSMapSkipsCoordlessRooms pins the defensive frame assembly: a
+// room without coordinates (content rule 13 refuses such content at
+// Load) is left out of the payload — never a crash, never a null
+// coordinate in an int field.
+func TestWSMapSkipsCoordlessRooms(t *testing.T) {
+	st := newStubStore()
+	st.accounts["alice"] = "secret"
+	state := testState()
+	aliceAt("gate")(state) // alice stands in the coordless room
+	w := testWorld()
+	for i := range w.Rooms {
+		if w.Rooms[i].ID == "gate" {
+			w.Rooms[i].X = nil
+			w.Rooms[i].Y = nil
+		}
+	}
+	eng := engine.New(state, w, event.New(), nil, 1)
+	s := New(st, eng)
+
+	// Connect notes the placement room; the frame skips it (no
+	// coords, no placement) instead of crashing.
+	if _, _, ok := eng.Connect("ch_alice"); !ok {
+		t.Fatal("Connect failed")
+	}
+	if m := s.mapMsg("ch_alice"); len(m.Rooms) != 0 {
+		t.Errorf("map rooms = %+v, want none (current room has no coords)", m.Rooms)
+	}
+
+	// A known room WITH coords is kept alongside the skipped one.
+	state.Characters["ch_alice"].Room = "exchange"
+	if _, _, ok := eng.Connect("ch_alice"); !ok {
+		t.Fatal("second Connect failed")
+	}
+	m := s.mapMsg("ch_alice")
+	var ids []string
+	for _, r := range m.Rooms {
+		ids = append(ids, r.ID)
+	}
+	if strings.Join(ids, ",") != "exchange" {
+		t.Errorf("map rooms = %v, want [exchange] only (gate skipped)", ids)
 	}
 }
 

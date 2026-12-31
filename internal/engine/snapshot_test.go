@@ -15,28 +15,33 @@ func testWorld() *content.World {
 			{
 				ID: "exchange", Name: "The Exchange", Kind: content.KindExchange,
 				Description: "d", Flags: content.Flags{Safe: true},
+				X: intPtr(0), Y: intPtr(0),
 				Exits: []content.Exit{{Direction: content.North, Target: "gate", State: content.Announced}},
 			},
 			{
 				ID: "gate", Name: "The Gate", Kind: content.KindGate,
 				Description: "d", Flags: content.Flags{Safe: true},
+				X: intPtr(0), Y: intPtr(1),
 				Exits: []content.Exit{{Direction: content.South, Target: "exchange", State: content.Announced}},
 			},
 			{
 				ID: "spur", Name: "The Spur", Kind: content.KindWild,
 				Description: "d",
-				Exits:       []content.Exit{{Direction: content.East, Target: "exchange", State: content.Announced}},
+				X:           intPtr(-1), Y: intPtr(0),
+				Exits: []content.Exit{{Direction: content.East, Target: "exchange", State: content.Announced}},
 			},
 			{
 				ID: "cut", Name: "The Cut", Kind: content.KindWild,
 				Description: "d",
-				Exits:       []content.Exit{{Direction: content.West, Target: "loop", State: content.Announced}},
+				X:           intPtr(2), Y: intPtr(0),
+				Exits: []content.Exit{{Direction: content.West, Target: "loop", State: content.Announced}},
 			},
 			{
 				// Flee-order fixture: exits declared west-first; the
 				// §3.2 N,S,E,W scan must still pick north.
 				ID: "cross", Name: "The Cross", Kind: content.KindRoute,
 				Description: "d",
+				X:           intPtr(1), Y: intPtr(1),
 				Exits: []content.Exit{
 					{Direction: content.West, Target: "gate", State: content.Announced},
 					{Direction: content.North, Target: "spur", State: content.Announced},
@@ -46,7 +51,8 @@ func testWorld() *content.World {
 				// Dead end: flee has nowhere to go.
 				ID: "cell", Name: "The Cell", Kind: content.KindWild,
 				Description: "d",
-				Exits:       []content.Exit{},
+				X:           intPtr(3), Y: intPtr(0),
+				Exits: []content.Exit{},
 			},
 		},
 		Chartypes: []content.Chartype{

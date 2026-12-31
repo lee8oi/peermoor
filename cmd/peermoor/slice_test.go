@@ -396,8 +396,9 @@ func (wc *sliceWS) ingest(t *testing.T, m map[string]any) {
 		}
 	case "error":
 		t.Fatalf("ws error frame: %v", m["text"])
-	case "welcome", "state":
-		// recorded implicitly; nothing to surface
+	case "welcome", "state", "map":
+		// recorded implicitly; nothing to surface (map = the §6.2
+		// HUD known-room frame — browser-only, no transcript lines)
 	case "undecodable":
 		t.Fatalf("ws undecodable frame: %v", m["raw"])
 	default:
@@ -605,7 +606,7 @@ func sliceArea5Text(t *testing.T, tc *sliceText) {
 	}
 	tc.wait(t, "You gain 16 XP. (total 41)", 10*time.Second)
 	tc.wait(t, "You reach level 3.", 10*time.Second)
-	tc.wait(t, "You drop a prefix.", 10*time.Second)
+	tc.wait(t, "a flapper drops a prefix.", 10*time.Second)
 	// The kill step's advance rides the killing-blow round after
 	// the drop (§4.14.1–2 emission order), never on a lost retry.
 	tc.wait(t, "You advance Trace the Route to step 3.", 10*time.Second)
@@ -640,6 +641,7 @@ func sliceArea5Text(t *testing.T, tc *sliceText) {
 	tc.wait(t, "You sell a prefix for 8 marks.", 10*time.Second)
 	tc.send(t, "list")
 	tc.wait(t, "The broker buys: a brass tag (5 marks), a prefix (8 marks), a jumper (10 marks), a keepalive (5 marks).", 10*time.Second)
+	tc.wait(t, "The broker sells: a brass tag (5 marks), a prefix (16 marks), a jumper (20 marks), a keepalive (10 marks).", 10*time.Second)
 	tc.send(t, "status")
 	tc.wait(t, "XP 41/60", 10*time.Second)
 	tc.wait(t, "— 33 marks", 10*time.Second) // 5 + prefix 8 + reward 20
@@ -708,7 +710,7 @@ func sliceArea5WS(t *testing.T, wc *sliceWS) {
 	}
 	wc.waitLine(t, "You gain 16 XP. (total 41)", 10*time.Second)
 	wc.waitLine(t, "You reach level 3.", 10*time.Second)
-	wc.waitLine(t, "You drop a prefix.", 10*time.Second)
+	wc.waitLine(t, "a flapper drops a prefix.", 10*time.Second)
 	// The kill step's advance rides the killing-blow round after
 	// the drop (§4.14.1–2 emission order), never on a lost retry.
 	wc.waitLine(t, "You advance Trace the Route to step 3.", 10*time.Second)
@@ -740,6 +742,7 @@ func sliceArea5WS(t *testing.T, wc *sliceWS) {
 	wc.waitLine(t, "You sell a prefix for 8 marks.", 10*time.Second)
 	wc.sendInput(t, "list")
 	wc.waitLine(t, "The broker buys: a brass tag (5 marks), a prefix (8 marks), a jumper (10 marks), a keepalive (5 marks).", 10*time.Second)
+	wc.waitLine(t, "The broker sells: a brass tag (5 marks), a prefix (16 marks), a jumper (20 marks), a keepalive (10 marks).", 10*time.Second)
 	wc.sendInput(t, "status")
 	wc.waitLine(t, "XP 41/60", 10*time.Second)
 	wc.waitLine(t, "— 33 marks", 10*time.Second) // 5 + prefix 8 + reward 20
@@ -878,7 +881,7 @@ func sliceArea6Text(t *testing.T, tc *sliceText) {
 		tc.wait(t, "You return to the lattice at The Exchange.", 90*time.Second)
 	}
 	tc.wait(t, "You gain 18 XP. (total 59)", 10*time.Second)
-	tc.wait(t, "You drop a jumper.", 10*time.Second)
+	tc.wait(t, "a hot-aisle crawler drops a jumper.", 10*time.Second)
 	// The kill step's advance rides the killing-blow round after
 	// the drop (§4.14.1–2 emission order), never on a lost retry.
 	tc.wait(t, "You advance Clear the Rack to step 3.", 10*time.Second)
@@ -915,6 +918,7 @@ func sliceArea6Text(t *testing.T, tc *sliceText) {
 	tc.wait(t, "You sell a jumper for 10 marks.", 10*time.Second)
 	tc.send(t, "list")
 	tc.wait(t, "The broker buys: a brass tag (5 marks), a prefix (8 marks), a jumper (10 marks), a keepalive (5 marks).", 10*time.Second)
+	tc.wait(t, "The broker sells: a brass tag (5 marks), a prefix (16 marks), a jumper (20 marks), a keepalive (10 marks).", 10*time.Second)
 	tc.send(t, "status")
 	tc.wait(t, "XP 59/60", 10*time.Second)
 	tc.wait(t, "— 63 marks", 10*time.Second) // 5 + 8 + 10 + both 20s
@@ -938,7 +942,7 @@ func sliceArea6WS(t *testing.T, wc *sliceWS) {
 		wc.waitLine(t, "You return to the lattice at The Exchange.", 90*time.Second)
 	}
 	wc.waitLine(t, "You gain 18 XP. (total 59)", 10*time.Second)
-	wc.waitLine(t, "You drop a jumper.", 10*time.Second)
+	wc.waitLine(t, "a hot-aisle crawler drops a jumper.", 10*time.Second)
 	// The kill step's advance rides the killing-blow round after
 	// the drop (§4.14.1–2 emission order), never on a lost retry.
 	wc.waitLine(t, "You advance Clear the Rack to step 3.", 10*time.Second)
@@ -972,6 +976,7 @@ func sliceArea6WS(t *testing.T, wc *sliceWS) {
 	wc.waitLine(t, "You sell a jumper for 10 marks.", 10*time.Second)
 	wc.sendInput(t, "list")
 	wc.waitLine(t, "The broker buys: a brass tag (5 marks), a prefix (8 marks), a jumper (10 marks), a keepalive (5 marks).", 10*time.Second)
+	wc.waitLine(t, "The broker sells: a brass tag (5 marks), a prefix (16 marks), a jumper (20 marks), a keepalive (10 marks).", 10*time.Second)
 	wc.sendInput(t, "status")
 	wc.waitLine(t, "XP 59/60", 10*time.Second)
 	wc.waitLine(t, "— 63 marks", 10*time.Second) // 5 + 8 + 10 + both 20s
@@ -1162,7 +1167,7 @@ func sliceTextPass(t *testing.T, sv *sliceServe) {
 	}
 	tc.wait(t, "You gain 14 XP. (total 20)", 10*time.Second)
 	tc.wait(t, "You reach level 2.", 10*time.Second)
-	tc.wait(t, "You drop a brass tag.", 10*time.Second)
+	tc.wait(t, "a line-tapper drops a brass tag.", 10*time.Second)
 
 	// The §3.3 example picks the drop up ("get brass token" would
 	// not resolve — §4.13).
@@ -1190,6 +1195,7 @@ func sliceTextPass(t *testing.T, sv *sliceServe) {
 	tc.wait(t, "You sell a brass tag for 5 marks.", 10*time.Second)
 	tc.send(t, "list")
 	tc.wait(t, "The broker buys: a brass tag (5 marks), a prefix (8 marks), a jumper (10 marks), a keepalive (5 marks).", 10*time.Second)
+	tc.wait(t, "The broker sells: a brass tag (5 marks), a prefix (16 marks), a jumper (20 marks), a keepalive (10 marks).", 10*time.Second)
 	tc.send(t, "status")
 	tc.wait(t, "XP 20/40", 10*time.Second)
 
@@ -1209,8 +1215,9 @@ func sliceWSPass(t *testing.T, sv *sliceServe) {
 	// envelope carries no confirm step.
 	wc.send(t, map[string]any{"kind": "login", "name": "ws-runner", "password": "slice-pass-8"})
 
-	// §6.2 login sequence: welcome, lines (room block), state, then
-	// the session's own connected event (§4.14.3).
+	// §6.2 login sequence: welcome, lines (room block), state, map
+	// (the HUD known-room frame), then the session's own connected
+	// event (§4.14.3).
 	w := wc.next(t, 10*time.Second)
 	if w["kind"] != "welcome" {
 		t.Fatalf("first frame = %v, want welcome", w)
@@ -1227,13 +1234,17 @@ func sliceWSPass(t *testing.T, sv *sliceServe) {
 	if stF["kind"] != "state" || stF["room"] != "exchange" {
 		t.Errorf("third frame = %v, want state in exchange", stF)
 	}
+	mpF := wc.next(t, 10*time.Second)
+	if mpF["kind"] != "map" {
+		t.Fatalf("fourth frame = %v, want map after state", mpF)
+	}
 	ev := wc.next(t, 10*time.Second)
 	if ev["kind"] != "event" {
-		t.Fatalf("fourth frame = %v, want the connected event", ev)
+		t.Fatalf("fifth frame = %v, want the connected event", ev)
 	}
 	inner, _ := ev["event"].(map[string]any)
 	if inner["type"] != "session.connected" {
-		t.Errorf("fourth frame event = %v, want session.connected", inner)
+		t.Errorf("fifth frame event = %v, want session.connected", inner)
 	}
 
 	// Consume the login block, then look on an empty board.
@@ -1308,7 +1319,7 @@ func sliceWSPass(t *testing.T, sv *sliceServe) {
 	}
 	wc.waitLine(t, "You gain 14 XP. (total 20)", 10*time.Second)
 	wc.waitLine(t, "You reach level 2.", 10*time.Second)
-	wc.waitLine(t, "You drop a brass tag.", 10*time.Second)
+	wc.waitLine(t, "a line-tapper drops a brass tag.", 10*time.Second)
 	wc.sendInput(t, "get brass")
 	wc.waitLine(t, "You pick up a brass tag.", 10*time.Second)
 
@@ -1327,6 +1338,7 @@ func sliceWSPass(t *testing.T, sv *sliceServe) {
 	wc.waitLine(t, "You sell a brass tag for 5 marks.", 10*time.Second)
 	wc.sendInput(t, "list")
 	wc.waitLine(t, "The broker buys: a brass tag (5 marks), a prefix (8 marks), a jumper (10 marks), a keepalive (5 marks).", 10*time.Second)
+	wc.waitLine(t, "The broker sells: a brass tag (5 marks), a prefix (16 marks), a jumper (20 marks), a keepalive (10 marks).", 10*time.Second)
 	wc.sendInput(t, "status")
 	wc.waitLine(t, "XP 20/40", 10*time.Second)
 

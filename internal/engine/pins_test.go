@@ -33,9 +33,11 @@ func TestSection413RefusalTexts(t *testing.T) {
 	}
 }
 
-// `list` is one line, itemtypes with value > 0 in content order,
-// `The broker buys: <name> (<n> marks), … .`; with nothing worth
-// marks, `The broker buys nothing.`
+// `list` is the two-line shop board (§4.13, 2026-12-30 re-pin):
+// line 1 itemtypes with value > 0 in content order at value,
+// `The broker buys: <name> (<n> marks), … .` byte-identical to the
+// historic pin; line 2 the bare-`buy` listing at price-else-value.
+// With nothing worth marks, the single `The broker buys nothing.`
 func TestSection413ListOutput(t *testing.T) {
 	e := newTestEngine(61)
 	sink := NewSink(8)
@@ -55,9 +57,10 @@ func TestSection413ListOutput(t *testing.T) {
 	}
 
 	runLine(t, e, sink, "list")
-	if got := <-sink.C(); len(got.Lines) != 1 ||
-		got.Lines[0] != "The broker buys: a brass token (5 marks), a copper slug (2 marks)." {
-		t.Errorf("list = %+v, want one line, value>0 only, content order", got)
+	if got := <-sink.C(); len(got.Lines) != 2 ||
+		got.Lines[0] != "The broker buys: a brass token (5 marks), a copper slug (2 marks)." ||
+		got.Lines[1] != "The broker sells: a brass token (5 marks), a copper slug (2 marks)." {
+		t.Errorf("list = %+v, want the two-line board, value>0 only, content order", got)
 	}
 
 	// Nothing worth marks: the pinned empty line.
@@ -90,14 +93,15 @@ func TestSection413BrokerPresenceIsRoomKind(t *testing.T) {
 
 	e.world.Rooms = append(e.world.Rooms, content.Room{
 		ID: "bazaar", Name: "The Bazaar", Kind: content.KindExchange, Description: "d",
+		X: intPtr(9), Y: intPtr(9),
 	})
 	if !e.brokerHere("bazaar") {
 		t.Fatal("brokerHere(bazaar) = false, want true: presence keys on room kind, not the slug")
 	}
 	e.st.Characters["ch_aaa"].Room = "bazaar"
 	runLine(t, e, sink, "list")
-	if got := <-sink.C(); got.Refusal != "" || len(got.Lines) != 1 {
-		t.Errorf("list in a second exchange-kind room = %+v, want the buys line", got)
+	if got := <-sink.C(); got.Refusal != "" || len(got.Lines) != 2 {
+		t.Errorf("list in a second exchange-kind room = %+v, want the two-line board", got)
 	}
 }
 
@@ -187,6 +191,7 @@ func TestQ3bBuyRefusalsAndSuccessLines(t *testing.T) {
 		{verbs.RefusalAmbiguousFmt, "Which one: %s?"},
 		{refusalNotOffered, "The broker doesn't sell that."},
 		{refusalNoMarks, "You don't have that many marks."},
+		{refusalBuyTooMany, "You can't buy that many."},
 	}
 	for _, p := range pins {
 		if p.got != p.want {

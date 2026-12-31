@@ -141,7 +141,7 @@ func TestKillRoadTrampGrants6XP(t *testing.T) {
 
 // TestKillTollTakerDropsBrassToken pins §4.14.2: 14 XP, one item
 // instance on the cut's ground (it_<16 hex>), item.dropped with the
-// killer as actor and the instance as subject — after xp_gained.
+// victim chart as actor and the instance as subject — after xp_gained.
 func TestKillTollTakerDropsBrassToken(t *testing.T) {
 	e := killEngine(t, 1, "toll-taker", "toll-taker", "cut")
 	alice := e.st.Characters["ch_aaa"]
@@ -172,8 +172,8 @@ func TestKillTollTakerDropsBrassToken(t *testing.T) {
 		t.Fatalf("item.dropped events = %d, want 1", len(drops))
 	}
 	d := drops[0]
-	if d.Actor.ID != "ch_aaa" || d.Subject.ID != it.ID || d.Room != "cut" {
-		t.Errorf("item.dropped actor/subject/room = %+v/%+v/%q, want alice/<item>/cut",
+	if d.Actor.ID != "npc-vic" || d.Actor.Name != "toll-taker" || d.Subject.ID != it.ID || d.Room != "cut" {
+		t.Errorf("item.dropped actor/subject/room = %+v/%+v/%q, want npc-vic/toll-taker/<item>/cut",
 			d.Actor, d.Subject, d.Room)
 	}
 	if d.Data["itemtype"] != "brass-token" {

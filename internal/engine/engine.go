@@ -81,7 +81,7 @@ type Outcome struct {
 // goroutine inside the drain phase — they mutate the world directly
 // and return events; the engine assigns seq and delivers after
 // commit. They never format prose themselves: read-side verbs build
-// their Lines with internal/render shapes. All 40 slice verbs are
+// their Lines with internal/render shapes. All 41 slice verbs are
 // wired in DefaultHandlers; a handler missing from the map is a
 // startup error (SetHandlers refuses it), never a nil call at
 // dispatch.
@@ -146,7 +146,7 @@ type Engine struct {
 	rng      *rand.Rand
 	reg      *verbs.Registry
 	pub      Publisher
-	handlers map[string]HandlerFunc // all 40 slice verbs, installed by New
+	handlers map[string]HandlerFunc // all 41 slice verbs, installed by New
 
 	// World-runtime state: tick-goroutine owned (or the single test
 	// goroutine when the loop is not running).
@@ -171,6 +171,17 @@ type Engine struct {
 	// emote.performed at push for that session only. Guarded by
 	// presenceMu.
 	ignore map[string][]string
+	// visitedMu guards visited: written by the tick goroutine
+	// (connect, movement, respawn) and by the inline Connect path
+	// (the caller's goroutine while the loop is not running), read
+	// by transport goroutines assembling the §6.2 map frame.
+	visitedMu sync.Mutex
+	// visited is the per-character known-room set for the browser
+	// HUD map frame (§6.2, browser-hud GAP 2): visited ∪ current,
+	// initialised on Connect, grown on room entry. Runtime-only —
+	// never persisted, lost on server restart (GATE 3); survives
+	// reconnect/attach within one process. Guarded by visitedMu.
+	visited map[string]map[string]bool
 	// deferred holds intent replies that wait on this tick's publish
 	// (creation, §4.12.2: callers must not see the character before
 	// the snapshot does). Tick-goroutine owned; flushed on commit.
@@ -267,6 +278,7 @@ func New(st *store.State, world *content.World, log *event.Log, persist *store.S
 		sinks:     map[*Sink]string{},
 		lastInput: map[string]time.Time{},
 		ignore:    map[string][]string{},
+		visited:   map[string]map[string]bool{},
 		submits:   make(chan submit, submitBuffer),
 		stop:      make(chan struct{}),
 		loopDone:  make(chan struct{}),
@@ -304,7 +316,7 @@ func New(st *store.State, world *content.World, log *event.Log, persist *store.S
 }
 
 // SetHandlers replaces the handler map after validating it against
-// the engine's verb registry (§4.6): every verb — all 40 slice verbs
+// the engine's verb registry (§4.6): every verb — all 41 slice verbs
 // — must have a non-nil handler, so a missing one fails at startup
 // instead of at dispatch. On error the engine keeps its current
 // handlers. Set it before Run.
@@ -441,6 +453,9 @@ func (e *Engine) connectNow(charID string) (string, []string, []event.Event, boo
 	// list (session-local — a takeover replaces the old session,
 	// which never Disconnects, §5.1).
 	e.clearSessionRecords(charID)
+	// Browser map (§6.2): the known set starts at the placement
+	// room; a reconnect within this process keeps what it has.
+	e.noteVisited(charID, c.Room)
 	// Every Connect intent emits (§4.14.3): a takeover re-connects
 	// an already-online character and the room hears the new
 	// session; the replaced session never Disconnects (§5.1).
@@ -471,6 +486,9 @@ func (e *Engine) disconnectNow(charID string) []event.Event {
 	e.clearSessionRecords(charID)
 	if c, ok := e.st.Characters[charID]; ok && c.Guest {
 		delete(e.st.Characters, charID)
+		// The character record dies with the guest session, so its
+		// browser known set goes too (ids are never reused).
+		e.dropVisited(charID)
 	}
 	return evs
 }
@@ -736,7 +754,7 @@ func (e *Engine) drainOne(s submit) ([]event.Event, bool) {
 	}
 	h := e.handlers[p.Verb.Name]
 	if h == nil {
-		// Startup invariant (§4.6): New installs all 40 and
+		// Startup invariant (§4.6): New installs all 41 and
 		// SetHandlers refuses a partial map, so dispatch never
 		// reaches here. Defensive refusal, never a nil call.
 		s.sink.Enqueue(Item{Refusal: verbs.RefusalUnknown})
@@ -1015,7 +1033,7 @@ func (e *Engine) killRewards(killer, victim *store.Character) []event.Event {
 			e.st.Items = append(e.st.Items, it)
 			evs = append(evs, event.Event{
 				Type:    event.TypeItemDropped,
-				Actor:   refOf(killer),
+				Actor:   refOf(victim),
 				Subject: e.itemRef(it),
 				Room:    victim.Room,
 				Data:    map[string]any{"itemtype": slug},
@@ -1083,7 +1101,7 @@ func respawnTicksFor(c *store.Character) uint64 {
 // pack. Emits character.respawned.
 func (e *Engine) respawnTick() ([]event.Event, bool) {
 	var evs []event.Event
-	for _, c := range e.st.Characters {
+	for id, c := range e.st.Characters {
 		if !c.Dead || e.st.Tick < c.RespawnAt {
 			continue
 		}
@@ -1092,6 +1110,7 @@ func (e *Engine) respawnTick() ([]event.Event, bool) {
 		c.HP = c.MaxHP
 		c.RespawnAt = 0
 		c.Room = room
+		e.noteVisited(id, room)
 		evs = append(evs, event.Event{
 			Type:    event.TypeCharacterRespawned,
 			Subject: refOf(c),

@@ -86,6 +86,42 @@ func TestSliceLoad(t *testing.T) {
 	}
 }
 
+// TestSliceGridCoords pins the shipped rooms to the design anchor —
+// the GATE 1 A backfill (browser-hud.md §4): expansion-plan §3 for
+// the seven slice rooms, §1.8 for area 5's four, §1.9 / area6-steps
+// for the colo's five. The diagram is truth; content carries it.
+func TestSliceGridCoords(t *testing.T) {
+	w := loadWorld(t)
+	want := map[string][2]int{
+		// expansion-plan §3 anchor
+		"exchange": {0, 0}, "gate": {0, 1}, "backbone": {0, 2},
+		"spur": {-1, 2}, "loop": {1, 2}, "cut": {2, 2}, "yard": {1, 3},
+		// area 5 (§1.8)
+		"routing-table": {0, 3}, "next-hop": {0, 4},
+		"blackhole": {0, 5}, "leak": {-1, 3},
+		// area 6 (§1.9, area6-steps)
+		"patch-panel": {3, 2}, "cage-row": {4, 2},
+		"cold-aisle": {4, 3}, "rack": {4, 4}, "pdu": {4, 1},
+	}
+	if len(w.Rooms) != len(want) {
+		t.Fatalf("len(Rooms) = %d, want %d", len(w.Rooms), len(want))
+	}
+	for _, r := range w.Rooms {
+		cell, ok := want[r.ID]
+		if !ok {
+			t.Errorf("room %q: not in the design anchor", r.ID)
+			continue
+		}
+		if r.X == nil || r.Y == nil {
+			t.Errorf("room %q: missing coordinates", r.ID)
+			continue
+		}
+		if *r.X != cell[0] || *r.Y != cell[1] {
+			t.Errorf("room %q = (%d,%d), want (%d,%d)", r.ID, *r.X, *r.Y, cell[0], cell[1])
+		}
+	}
+}
+
 func TestSliceExitsResolve(t *testing.T) {
 	w := loadWorld(t)
 	rooms := roomIndex(w)
@@ -529,20 +565,28 @@ func TestLoadExitStateDefaultsToAnnounced(t *testing.T) {
 	// The fixture is a fully valid world (§7.5) so Load's validation
 	// gate passes: exchange's two exits omit "state" and must decode
 	// as announced; gate's explicit withdrawn exit must survive.
+	// Grid (rule 13): the withdrawn exit runs east to vault — gate's
+	// north neighbour cannot also be exchange's east neighbour, and a
+	// withdrawn-only room would fail reachability, so vault sits at
+	// (1,1) with an announced link from cage.
 	dir := writeContent(t, map[string]string{
 		"realms.json": `[{"id":"peermoor","name":"Peermoor","blurb":"b"}]`,
 		"rooms.json": `[
- {"id":"exchange","name":"The Exchange","realm":"peermoor","kind":"exchange","description":"d","exits":[
+ {"id":"exchange","name":"The Exchange","realm":"peermoor","kind":"exchange","description":"d","x":0,"y":0,"exits":[
    {"direction":"north","target":"gate"},
    {"direction":"east","target":"cage"}
  ],"flags":{"safe":true}},
- {"id":"gate","name":"The Gate","realm":"peermoor","kind":"gate","description":"d","exits":[
+ {"id":"gate","name":"The Gate","realm":"peermoor","kind":"gate","description":"d","x":0,"y":1,"exits":[
    {"direction":"south","target":"exchange","state":"announced"},
-   {"direction":"north","target":"cage","state":"withdrawn"}
+   {"direction":"east","target":"vault","state":"withdrawn"}
  ],"flags":{"safe":true}},
- {"id":"cage","name":"The Cage","kind":"wild","description":"d","exits":[
-   {"direction":"south","target":"gate","state":"withdrawn"},
-   {"direction":"west","target":"exchange","state":"announced"}
+ {"id":"cage","name":"The Cage","kind":"wild","description":"d","x":1,"y":0,"exits":[
+   {"direction":"west","target":"exchange","state":"announced"},
+   {"direction":"north","target":"vault","state":"announced"}
+ ]},
+ {"id":"vault","name":"The Vault","kind":"wild","description":"d","x":1,"y":1,"exits":[
+   {"direction":"west","target":"gate","state":"withdrawn"},
+   {"direction":"south","target":"cage","state":"announced"}
  ]}
 ]`,
 	})
@@ -550,8 +594,8 @@ func TestLoadExitStateDefaultsToAnnounced(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if len(w.Rooms) != 3 {
-		t.Fatalf("rooms = %d, want 3", len(w.Rooms))
+	if len(w.Rooms) != 4 {
+		t.Fatalf("rooms = %d, want 4", len(w.Rooms))
 	}
 	exchange := w.Rooms[0]
 	for _, e := range exchange.Exits {
@@ -559,9 +603,9 @@ func TestLoadExitStateDefaultsToAnnounced(t *testing.T) {
 			t.Errorf("omitted state on exchange %s decoded as %q, want announced", e.Direction, e.State)
 		}
 	}
-	gateNorth := w.Rooms[1].Exits[1]
-	if gateNorth.State != Withdrawn {
-		t.Errorf("explicit state = %q, want withdrawn preserved", gateNorth.State)
+	gateWithdrawn := w.Rooms[1].Exits[1]
+	if gateWithdrawn.State != Withdrawn {
+		t.Errorf("explicit state = %q, want withdrawn preserved", gateWithdrawn.State)
 	}
 }
 
@@ -616,7 +660,9 @@ func TestSliceNoConsumable(t *testing.T) {
 
 	// heal-path 085: the one consumable's authored shape — flat hp
 	// amount, owner-gated price 10 (value 5, convention B), sold by
-	// the broker via the Q1b offer rule.
+	// the broker via the Q1b offer rule. stackable true: owner
+	// direction 2026-12-30 (consumable+stackable legal under §7.5
+	// rule 10; content is authority).
 	var ka *Itemtype
 	for i := range w.Itemtypes {
 		if w.Itemtypes[i].ID == "keepalive" {
@@ -627,8 +673,9 @@ func TestSliceNoConsumable(t *testing.T) {
 		t.Fatal("keepalive itemtype missing")
 	}
 	if ka.Name != "a keepalive" || ka.Behaviour != "consumable" ||
-		ka.Effect != "hp" || ka.Amount != 10 || ka.Value != 5 || ka.Price != 10 {
-		t.Errorf("keepalive = %+v, want name a keepalive, consumable/hp amount 10, value 5, price 10", ka)
+		ka.Effect != "hp" || ka.Amount != 10 || ka.Value != 5 || ka.Price != 10 ||
+		!ka.Stackable {
+		t.Errorf("keepalive = %+v, want name a keepalive, consumable/hp amount 10, value 5, price 10, stackable true", ka)
 	}
 }
 
@@ -674,7 +721,7 @@ func TestLoadRequiresChannelsFile(t *testing.T) {
 // D10c: `locked` decodes true / false / absent (absent = false).
 func TestLoadChannelsDecode(t *testing.T) {
 	dir := writeContent(t, map[string]string{
-		"rooms.json":    `[{"id":"exchange","name":"The Exchange","kind":"exchange","description":"d","exits":[],"flags":{"safe":true}}]`,
+		"rooms.json":    `[{"id":"exchange","name":"The Exchange","kind":"exchange","description":"d","x":0,"y":0,"exits":[],"flags":{"safe":true}}]`,
 		"channels.json": `[{"id":"ooc","name":"OOC"},{"id":"tech","name":"Tech Support","locked":false},{"id":"vault","name":"Vault","locked":true}]`,
 	})
 	w, err := Load(dir)
@@ -803,7 +850,7 @@ func TestLoadRequiresQuestsFile(t *testing.T) {
 // so an invalid world refuses startup.
 func TestLoadRefusesInvalidQuest(t *testing.T) {
 	dir := writeContent(t, map[string]string{
-		"rooms.json":     `[{"id":"exchange","name":"The Exchange","kind":"exchange","description":"d","exits":[]}]`,
+		"rooms.json":     `[{"id":"exchange","name":"The Exchange","kind":"exchange","description":"d","x":0,"y":0,"exits":[]}]`,
 		"chartypes.json": `[{"id":"factor","name":"the broker","description":"d"}]`,
 		"quests.json":    `[{"id":"q-bad","name":"Bad Quest","giver":"ghost","steps":[]}]`,
 	})
@@ -823,7 +870,7 @@ func TestLoadRefusesInvalidQuest(t *testing.T) {
 // body covers the empty-list path through every other Load test.
 func TestLoadQuestsDecode(t *testing.T) {
 	dir := writeContent(t, map[string]string{
-		"rooms.json":     `[{"id":"exchange","name":"The Exchange","kind":"exchange","description":"d","exits":[]}]`,
+		"rooms.json":     `[{"id":"exchange","name":"The Exchange","kind":"exchange","description":"d","x":0,"y":0,"exits":[]}]`,
 		"chartypes.json": `[{"id":"factor","name":"the broker","description":"d"},{"id":"road-tramp","name":"a road-tramp","description":"d"}]`,
 		"itemtypes.json": `[{"id":"brass-token","name":"a brass token","description":"d","value":5}]`,
 		"quests.json": `[

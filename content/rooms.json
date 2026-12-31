@@ -4,6 +4,8 @@
     "name": "The Exchange",
     "realm": "peermoor",
     "kind": "exchange",
+    "x": 0,
+    "y": 0,
     "description": "You stand in a brick square. The broker keeps a stall against the wall. The looking glass hangs beside the notice board. The Gate lies north.",
     "exits": [
       { "direction": "north", "target": "gate", "state": "announced" }
@@ -15,6 +17,8 @@
     "name": "The Gate",
     "realm": "peermoor",
     "kind": "gate",
+    "x": 0,
+    "y": 1,
     "description": "You stand at the border of the realm. Two posts flank the road. The Exchange lies south. The Trunk runs north into unpeered ground.",
     "exits": [
       { "direction": "south", "target": "exchange", "state": "announced" },
@@ -26,6 +30,8 @@
     "id": "backbone",
     "name": "The Trunk",
     "kind": "route",
+    "x": 0,
+    "y": 2,
     "description": "You stand at the splice where the three runs are joined. A conduit follows the pole route past slack coils and a repeater hut. The Gate lies south. The Stub lies west. The Local Loop lies east. The Routing Table lies north.",
     "exits": [
       { "direction": "south", "target": "gate", "state": "announced" },
@@ -38,6 +44,8 @@
     "id": "spur",
     "name": "The Stub",
     "kind": "wild",
+    "x": -1,
+    "y": 2,
     "description": "You stand at the end of the Stub, one link off the Trunk. A cache box hangs on a pole, its door open. The Trunk lies east.",
     "exits": [
       { "direction": "east", "target": "backbone", "state": "announced" }
@@ -47,6 +55,8 @@
     "id": "loop",
     "name": "The Local Loop",
     "kind": "route",
+    "x": 1,
+    "y": 2,
     "description": "You stand at the cross-connect where the loop divides. A pedestal marks the junction. The Trunk lies west. The Cable Yard lies north. The Cut lies east.",
     "exits": [
       { "direction": "west", "target": "backbone", "state": "announced" },
@@ -58,6 +68,8 @@
     "id": "yard",
     "name": "The Cable Yard",
     "kind": "wild",
+    "x": 1,
+    "y": 3,
     "description": "You stand in the cable yard. Drums and coils are stacked under a shed; a fence closes three sides. The Local Loop lies south.",
     "exits": [
       { "direction": "south", "target": "loop", "state": "announced" }
@@ -67,6 +79,8 @@
     "id": "cut",
     "name": "The Cut",
     "kind": "wild",
+    "x": 2,
+    "y": 2,
     "description": "You stand in the cut where the cable was broken. The severed ends are taped off. The Local Loop lies west. The run continues east to the Patch Panel.",
     "exits": [
       { "direction": "west", "target": "loop", "state": "announced" },
@@ -77,6 +91,8 @@
     "id": "routing-table",
     "name": "The Routing Table",
     "kind": "route",
+    "x": 0,
+    "y": 3,
     "description": "You stand at the routing table, a wide board where the routes are kept in order. The Trunk lies south. The Next Hop lies north. The Leak lies west.",
     "exits": [
       { "direction": "south", "target": "backbone", "state": "announced" },
@@ -88,6 +104,8 @@
     "id": "next-hop",
     "name": "The Next Hop",
     "kind": "route",
+    "x": 0,
+    "y": 4,
     "description": "You stand at the next hop, a bare junction where the path picks up its next leg. The Routing Table lies south. The Blackhole lies north.",
     "exits": [
       { "direction": "south", "target": "routing-table", "state": "announced" },
@@ -98,6 +116,8 @@
     "id": "leak",
     "name": "The Leak",
     "kind": "wild",
+    "x": -1,
+    "y": 3,
     "description": "You stand in the leak, where a route has escaped its scope. The Routing Table lies east.",
     "exits": [
       { "direction": "east", "target": "routing-table", "state": "announced" }
@@ -107,6 +127,8 @@
     "id": "blackhole",
     "name": "The Blackhole",
     "kind": "wild",
+    "x": 0,
+    "y": 5,
     "description": "You stand at the blackhole, where traffic goes in and nothing comes out. The Next Hop lies south.",
     "exits": [
       { "direction": "south", "target": "next-hop", "state": "announced" }
@@ -116,6 +138,8 @@
     "id": "patch-panel",
     "name": "The Patch Panel",
     "kind": "route",
+    "x": 3,
+    "y": 2,
     "description": "You stand at the patch panel, where the run from the Cut lands and is jumpered on. The Cut lies west. The Cage Row lies east.",
     "exits": [
       { "direction": "west", "target": "cut", "state": "announced" },
@@ -126,6 +150,8 @@
     "id": "cage-row",
     "name": "The Cage Row",
     "kind": "route",
+    "x": 4,
+    "y": 2,
     "description": "You stand in the cage row, the spine of the hall with cages down both sides. The Patch Panel lies west. The Cold Aisle lies north. The PDU lies south.",
     "exits": [
       { "direction": "west", "target": "patch-panel", "state": "announced" },
@@ -137,6 +163,8 @@
     "id": "cold-aisle",
     "name": "The Cold Aisle",
     "kind": "route",
+    "x": 4,
+    "y": 3,
     "description": "You stand in the cold aisle, the walkway on the cool side of the racks. The Cage Row lies south. The Rack lies north.",
     "exits": [
       { "direction": "south", "target": "cage-row", "state": "announced" },
@@ -147,6 +175,8 @@
     "id": "rack",
     "name": "The Rack",
     "kind": "wild",
+    "x": 4,
+    "y": 4,
     "description": "You stand at the rack, one cabinet at the end of the row. The Cold Aisle lies south.",
     "exits": [
       { "direction": "south", "target": "cold-aisle", "state": "announced" }
@@ -156,6 +186,8 @@
     "id": "pdu",
     "name": "The PDU",
     "kind": "wild",
+    "x": 4,
+    "y": 1,
     "description": "You stand at the PDU, the power strip that feeds the row. The Cage Row lies north.",
     "exits": [
       { "direction": "north", "target": "cage-row", "state": "announced" }
