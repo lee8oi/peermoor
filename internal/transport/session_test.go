@@ -909,17 +909,17 @@ func TestSessionTCPPlainNoANSI(t *testing.T) {
 	cl.readExact("> ")
 
 	// Open a fight: the combat line reaches the text port as prose
-	// (retaliation lines may interleave — scan for the attack line).
+	// (retaliation lines may interleave — scan for the open line).
 	cl.send("attack a road-tramp\r\n")
 	attack := ""
 	for i := 0; i < 8; i++ {
-		if line := cl.readLine(); strings.Contains(line, "You attack a road-tramp.") {
+		if line := cl.readLine(); strings.Contains(line, "You start clearing a road-tramp.") {
 			attack = line
 			break
 		}
 	}
 	if attack == "" {
-		t.Fatalf("never saw the attack line (seen so far: %q)", cl.seen.String())
+		t.Fatalf("never saw the open-fight line (seen so far: %q)", cl.seen.String())
 	}
 
 	cl.send("quit\r\n")
@@ -947,7 +947,7 @@ func TestSessionTCPPlainNoANSI(t *testing.T) {
 	// through byte-complete.
 	for _, want := range []string{
 		"Also here: a road-tramp.\r\n",
-		"You attack a road-tramp.\r\n",
+		"You start clearing a road-tramp.\r\n",
 	} {
 		if !strings.Contains(cl.seen.String(), want) {
 			t.Errorf("TCP output missing %q (seen: %q)", want, cl.seen.String())

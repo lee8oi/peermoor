@@ -108,18 +108,18 @@ func EventSpans(ev event.Event, obs Observer, snap Snapshot, lines []string) [][
 		}
 	case event.TypeCombatStarted:
 		switch {
-		case second: // "You attack <subject>."
-			set(0, midSpan(lines[0], len("You attack "), ev.Subject, snap))
-		case obs.ID != "" && obs.ID == ev.Subject.ID: // "<actor> attacks you."
+		case second: // "You start clearing <subject>."
+			set(0, midSpan(lines[0], len("You start clearing "), ev.Subject, snap))
+		case obs.ID != "" && obs.ID == ev.Subject.ID: // "<actor> starts a scuffle with you."
 			set(0, leadSpan(lines[0], ev.Actor, snap))
-		default: // "<actor> attacks <subject>."
-			set(0, pair(lines[0], ev.Actor, " attacks ", ev.Subject))
+		default: // "<actor> starts a scuffle with <subject>."
+			set(0, pair(lines[0], ev.Actor, " starts a scuffle with ", ev.Subject))
 		}
 	case event.TypeCombatDamage:
-		if second { // "You hit <subject> for N. (HP …)"
-			set(0, midSpan(lines[0], len("You hit "), ev.Subject, snap))
-		} else { // "<actor> hits <subject> for N."
-			set(0, pair(lines[0], ev.Actor, " hits ", ev.Subject))
+		if second { // "You nudge <subject> for N. (HP …)"
+			set(0, midSpan(lines[0], len("You nudge "), ev.Subject, snap))
+		} else { // "<actor> nudges <subject> for N."
+			set(0, pair(lines[0], ev.Actor, " nudges ", ev.Subject))
 		}
 	case event.TypeCombatMiss:
 		if second { // "You miss <subject>."
@@ -132,7 +132,11 @@ func EventSpans(ev event.Event, obs Observer, snap Snapshot, lines []string) [][
 			set(0, leadSpan(lines[0], ev.Actor, snap))
 		}
 	case event.TypeCharacterDied:
-		if !second { // "<subject> is dead." (the victim's own view is two You-lines)
+		// Third-person views lead with the subject's name ("<name>
+		// is knocked offline …" / the generic "<name> is cleared.");
+		// the per-pest finishing lines and both You-line views name
+		// no ref at that offset — leadSpan's text check omits them.
+		if !second {
 			set(0, leadSpan(lines[0], ev.Subject, snap))
 		}
 	}

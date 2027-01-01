@@ -142,7 +142,7 @@ const (
 	noCommissionsLine = "You have no commissions."
 	// D13 §4.9.1 dead-state action gate (wording pinned there):
 	// every verb except `look` while `dead`. Static — no timer math.
-	refusalDead = "You are dead. You will respawn at the Exchange."
+	refusalDead = "You're still offline. You'll be back online at The Exchange."
 )
 
 // DefaultHandlers returns the shipped handler for every slice verb
@@ -174,7 +174,7 @@ func DefaultHandlers(e *Engine) map[string]HandlerFunc {
 		"lock":      e.handleLock,
 		"unlock":    e.handleUnlock,
 		"pick":      e.handlePick,
-		"attack":    e.handleAttack,
+		"clear":     e.handleAttack,
 		"flee":      e.handleFlee,
 		"status":    e.handleStatus,
 		"help":      e.handleHelp,

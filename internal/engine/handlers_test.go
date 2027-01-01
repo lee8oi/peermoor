@@ -3271,8 +3271,8 @@ func TestDeadStateVerbGate(t *testing.T) {
 			t.Errorf("%q must be a pure refusal (no event/lines): %+v", line, it)
 		}
 	}
-	if refusalDead != "You are dead. You will respawn at the Exchange." {
-		t.Errorf("refusalDead = %q, want the §4.9.1 pin", refusalDead)
+	if refusalDead != "You're still offline. You'll be back online at The Exchange." {
+		t.Errorf("refusalDead = %q, want the offline-action pin", refusalDead)
 	}
 
 	// State untouched by the refusals: still dead, same room/pack.
@@ -3294,10 +3294,10 @@ func TestDeadStateVerbGate(t *testing.T) {
 	}
 }
 
-// Two-line death notice (D13 §4.9.1): the victim's character.died
-// view is `You are dead.` + the 10-second respawn line; the others'
-// view is unchanged (`<name> is dead.`). Respawn arrival feedback
-// (character.respawned + §5.5 block) is covered by glass_test.
+// Two-line knock-out notice (D13 §4.9.1, S2 wording): the victim's
+// character.died view is the two knocked-offline lines; the others'
+// view is `<name> is knocked offline for a moment.`. Respawn arrival
+// feedback (character.respawned + §5.5 block) is covered by glass_test.
 func TestDeathNoticeTwoLines(t *testing.T) {
 	e := combatEngine(85)
 	e.st.Characters["ch_vic"].HP = 1
@@ -3317,8 +3317,8 @@ func TestDeathNoticeTwoLines(t *testing.T) {
 	}
 	got := render.Lines(died[0], render.Observer{ID: "ch_vic", Name: "victim"}, RenderView(e.Published()))
 	want := []string{
-		"You are dead.",
-		"You will respawn at the Exchange in 10 seconds.",
+		"You've been knocked offline for a moment.",
+		"You'll be back online at The Exchange in 10 seconds.",
 	}
 	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
 		t.Errorf("victim death lines = %#v, want %#v", got, want)
@@ -3328,9 +3328,9 @@ func TestDeathNoticeTwoLines(t *testing.T) {
 		t.Errorf("player RespawnAt = %d (tick %d), want ~%d ahead",
 			vic.RespawnAt, e.st.Tick, PlayerRespawnTicks)
 	}
-	// Others still see the one-line chart/player death form.
+	// Others still see the one-line room view of a player knock-out.
 	other := render.Lines(died[0], render.Observer{ID: "ch_aaa", Name: "alice"}, RenderView(e.Published()))
-	if len(other) != 1 || other[0] != "victim is dead." {
-		t.Errorf("other death lines = %#v, want [\"victim is dead.\"]", other)
+	if len(other) != 1 || other[0] != "victim is knocked offline for a moment." {
+		t.Errorf("other death lines = %#v, want [\"victim is knocked offline for a moment.\"]", other)
 	}
 }

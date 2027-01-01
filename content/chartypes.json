@@ -47,7 +47,7 @@
     "dialogue": [
       {
         "keywords": ["commission", "job"],
-        "response": "Walk the north corner to The Next Corner, break the glitch gremlin in Comment Alley, and bring back a lost label. That is the commission."
+        "response": "Lost label, last seen near The Lost Posts. There's a glitch gremlin in Comment Alley that keeps peeling them off. Bring one back and I'll make it worth your while."
       }
     ]
   },
@@ -93,7 +93,7 @@
     "dialogue": [
       {
         "keywords": ["commission", "job"],
-        "response": "Walk the Quiet Aisle to the Back Stall, break the lag slug, and bring back a meme pin. That is the commission."
+        "response": "A lag slug has moved into the Back Stall and business is crawling. Clear it out and bring me the meme pin it's sitting on."
       }
     ]
   },

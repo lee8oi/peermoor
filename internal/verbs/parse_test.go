@@ -835,10 +835,10 @@ func TestParseTargetArticleStrip(t *testing.T) {
 	}
 }
 
-// Task 102 (owner direction 2026-12-30): `a` is an attack alias —
-// `a <mob>` resolves through Lookup on the first word, then the
-// unchanged whole-rest target path; bare `a` keeps the existing
-// no-target refusal. `kill`/`attack` are untouched.
+// Task 102 (owner direction 2026-12-30): `a` resolves on the first
+// word, then the unchanged whole-rest target path; bare `a` keeps the
+// existing no-target refusal. S1: `a`/`kill`/`attack`/`k` are hidden
+// aliases of `clear` — every spelling resolves to the same verb.
 func TestParseAttackAliasA(t *testing.T) {
 	res := fakeResolver{
 		chars: []CharacterRef{
@@ -847,39 +847,38 @@ func TestParseAttackAliasA(t *testing.T) {
 		},
 	}
 
-	// The owner's ask, end to end: `a cage` parses as attack and
-	// resolves the target (article-strip pass 1 on the rest).
+	// The owner's ask, end to end: `a cage` parses as clear (via the
+	// hidden alias) and resolves the target (article-strip pass 1 on
+	// the rest).
 	p, ref := mustParse(t, "a cage", res)
 	if ref != nil {
 		t.Fatalf("a cage: unexpected refusal %q", ref.Text)
 	}
-	if p.Verb.Name != "attack" {
-		t.Errorf("a cage verb = %q, want attack", p.Verb.Name)
+	if p.Verb.Name != "clear" {
+		t.Errorf("a cage verb = %q, want clear", p.Verb.Name)
 	}
 	if p.Target == nil || p.Target.Self || p.Target.Character.ID != "c-1" {
 		t.Errorf("a cage target = %+v, want c-1 (a cage hand)", p.Target)
 	}
 
-	// Case-insensitive through the alias, like every other lookup.
+	// Case-insensitive through the hidden alias, like every lookup.
 	p, ref = mustParse(t, "A MARA", res)
-	if ref != nil || p.Verb.Name != "attack" ||
+	if ref != nil || p.Verb.Name != "clear" ||
 		p.Target == nil || p.Target.Character.Name != "Mara" {
-		t.Errorf("A MARA = %+v verb %q, %v; want attack on Mara", p.Target, p.Verb.Name, ref)
+		t.Errorf("A MARA = %+v verb %q, %v; want clear on Mara", p.Target, p.Verb.Name, ref)
 	}
 
-	// Bare `a`: attack with no argument — the existing usage refusal.
+	// Bare `a`: clear with no argument — the existing usage refusal.
 	wantRefusal(t, "a", res, RefusalNoTarget)
 
-	// The old spellings parse exactly as before.
-	p, ref = mustParse(t, "kill cage", res)
-	if ref != nil || p.Verb.Name != "attack" ||
-		p.Target == nil || p.Target.Character.ID != "c-1" {
-		t.Errorf("kill cage = %+v verb %q, %v; want attack on c-1", p.Target, p.Verb.Name, ref)
-	}
-	p, ref = mustParse(t, "attack cage", res)
-	if ref != nil || p.Verb.Name != "attack" ||
-		p.Target == nil || p.Target.Character.ID != "c-1" {
-		t.Errorf("attack cage = %+v verb %q, %v; want attack on c-1", p.Target, p.Verb.Name, ref)
+	// The old spellings parse exactly as before — hidden aliases of
+	// `clear`, all resolving to the same canonical verb.
+	for _, line := range []string{"kill cage", "attack cage", "k cage"} {
+		p, ref := mustParse(t, line, res)
+		if ref != nil || p.Verb.Name != "clear" ||
+			p.Target == nil || p.Target.Character.ID != "c-1" {
+			t.Errorf("%s = %+v verb %q, %v; want clear on c-1", line, p.Target, p.Verb.Name, ref)
+		}
 	}
 }
 
@@ -1082,7 +1081,7 @@ func TestC5UniqueVerbNamePrefix(t *testing.T) {
 	exact := map[string]string{
 		"inv":  "inventory", // alias, also a prefix of inventory/inspect
 		"i":    "inventory", // alias, also a prefix of inventory/inspect
-		"a":    "attack",    // alias, also a prefix of attack/abandon
+		"a":    "clear",     // hidden alias, also a prefix of abandon
 		"l":    "look",      // alias, also a prefix of look/lock
 		"n":    "go",        // direction alias of go
 		"take": "get",       // alias of get
@@ -1102,8 +1101,8 @@ func TestC5UniqueVerbNamePrefix(t *testing.T) {
 	// Two-or-more verb-name prefixes are not guessed: fall to the
 	// unknown path (message per the edit-distance rule below).
 	// Real collisions: in=inventory+inspect, lo=look+lock,
-	// at=attack+attr, c=channel+close, d=drop+describe, …
-	ambigCases := []string{"in", "lo", "at", "un", "d", "c", "b", "p"}
+	// cl=clear+close, c=channel+close+clear, d=drop+describe, …
+	ambigCases := []string{"in", "lo", "cl", "un", "d", "c", "b", "p"}
 	for _, line := range ambigCases {
 		p, ref := mustParse(t, line, nil)
 		if ref == nil {
@@ -1143,7 +1142,7 @@ func TestC4UnknownSuggestion(t *testing.T) {
 		{"norhtx", "You don't know how to do that. Did you mean 'north'? Try 'help'."}, // transpose + delete = 2
 		// Threshold edges: distance 3 misses.
 		{"qqqq", base}, // best is quit at distance 3
-		{"abcd", base}, // best is the alias `a` at distance 3
+		{"abcd", base}, // no VISIBLE candidate within 2 (hidden `a` never counts)
 		// Two-verb prefix `in` (inventory+inspect): no C5 guess;
 		// falls to unknown with suggestion per the edit-distance
 		// rule (`n` is go's alias, distance 1).

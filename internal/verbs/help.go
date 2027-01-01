@@ -18,10 +18,21 @@ var GuildOrder = []string{
 	GuildSocial,
 }
 
+// guildLabels is the display-name override for guild headers in the
+// grouped listing: the guild ID (GuildCombat = "combat") stays the
+// registry/contract key everywhere else — only the help header prints
+// the label. Guilds absent from this map print their ID verbatim.
+var guildLabels = map[string]string{
+	GuildCombat: "pests",
+}
+
 // Help renders help from the registry (§3.2). An empty topic lists
-// every verb grouped by Guild. A non-empty topic is a verb name or
-// alias (case-insensitive) and yields that verb's Summary and usage
-// line; an unknown topic returns ok=false so the caller can refuse.
+// every verb grouped by Guild (headers use guildLabels). A non-empty
+// topic is a verb name, visible alias or hidden alias
+// (case-insensitive) and yields that verb's canonical Summary and
+// usage line — an old spelling resolves but prints the canonical
+// name's text; an unknown topic returns ok=false so the caller can
+// refuse.
 func (r *Registry) Help(topic string) (string, bool) {
 	topic = strings.TrimSpace(topic)
 	if topic == "" {
@@ -72,9 +83,10 @@ func usageLine(v Verb) string {
 
 // listVerbs renders the grouped listing: guild headers in GuildOrder
 // (unknown guilds after, alphabetically), verbs by name inside each
-// guild, aliases in parentheses. Hidden verbs (Verb.Hidden) are
-// omitted — they still resolve, still parse and still refuse; only
-// the grouped listing drops them.
+// guild, VISIBLE aliases in parentheses (HiddenAliases never appear),
+// guild headers printed through guildLabels where defined. Hidden
+// verbs (Verb.Hidden) are omitted — they still resolve, still parse
+// and still refuse; only the grouped listing drops them.
 func (r *Registry) listVerbs() string {
 	groups := map[string][]Verb{}
 	for _, v := range r.Verbs() {
@@ -108,7 +120,11 @@ func (r *Registry) listVerbs() string {
 		if gi > 0 {
 			b.WriteByte('\n')
 		}
-		b.WriteString(g)
+		header := g
+		if label, ok := guildLabels[g]; ok {
+			header = label
+		}
+		b.WriteString(header)
 		b.WriteString(":\n")
 		for i, v := range vs {
 			if i > 0 {

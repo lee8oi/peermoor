@@ -141,7 +141,7 @@ func TestM6TalkCaseyCompletesBackStall(t *testing.T) {
 	if evs[0].Type != event.TypeChatSpoken || evs[0].Actor.ID != "npc-cage-hand" {
 		t.Errorf("events[0] = %+v, want Casey's chat.spoken reply", evs[0])
 	}
-	const wantReply = "Walk the Quiet Aisle to the Back Stall, break the lag slug, and bring back a meme pin. That is the commission."
+	const wantReply = "A lag slug has moved into the Back Stall and business is crawling. Clear it out and bring me the meme pin it's sitting on."
 	if got, _ := evs[0].Data["text"].(string); got != wantReply {
 		t.Errorf("reply text = %q, want byte-exact %q", got, wantReply)
 	}

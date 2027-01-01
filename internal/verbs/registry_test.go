@@ -23,7 +23,7 @@ var wantTable = []Verb{
 	{Name: "inventory", Aliases: []string{"i", "inv"}, ArgShape: ArgNone, Guild: GuildItems, Summary: "list what you carry"},
 	{Name: "get", Aliases: []string{"take"}, ArgShape: ArgItem, Targets: []TargetKind{TargetItem}, Guild: GuildItems, Summary: "pick up an item"},
 	{Name: "drop", ArgShape: ArgItem, Targets: []TargetKind{TargetItem}, Guild: GuildItems, Summary: "put an item on the ground"},
-	{Name: "attack", Aliases: []string{"kill", "a"}, ArgShape: ArgTarget, Targets: []TargetKind{TargetCharacter}, Guild: GuildCombat, Summary: "fight a character in the room"},
+	{Name: "clear", HiddenAliases: []string{"attack", "kill", "a", "k"}, ArgShape: ArgTarget, Targets: []TargetKind{TargetCharacter}, Guild: GuildCombat, Summary: "clear a pest in the room"},
 	{Name: "flee", ArgShape: ArgNone, Guild: GuildCombat, Summary: "leave a fight"},
 	{Name: "status", Aliases: []string{"hp"}, ArgShape: ArgNone, Guild: GuildSelf, Summary: "show your condition"},
 	{Name: "help", Aliases: []string{"?"}, ArgShape: ArgWord, Guild: GuildSelf, Summary: "list verbs, or one verb's usage"},
@@ -69,6 +69,9 @@ func TestSliceTableMatchesDoc(t *testing.T) {
 		if !reflect.DeepEqual(g.Aliases, w.Aliases) && !(len(g.Aliases) == 0 && len(w.Aliases) == 0) {
 			t.Errorf("%s: aliases = %v, want %v", w.Name, g.Aliases, w.Aliases)
 		}
+		if !reflect.DeepEqual(g.HiddenAliases, w.HiddenAliases) && !(len(g.HiddenAliases) == 0 && len(w.HiddenAliases) == 0) {
+			t.Errorf("%s: hidden aliases = %v, want %v", w.Name, g.HiddenAliases, w.HiddenAliases)
+		}
 		if g.ArgShape != w.ArgShape {
 			t.Errorf("%s: ArgShape = %q, want %q", w.Name, g.ArgShape, w.ArgShape)
 		}
@@ -110,8 +113,8 @@ func TestLookupNameAndAliasCaseInsensitive(t *testing.T) {
 		"inventory": "inventory", "i": "inventory", "I": "inventory",
 		"inv": "inventory", "INV": "inventory",
 		"get": "get", "take": "get", "TAKE": "get",
-		"attack": "attack", "kill": "attack",
-		"a": "attack", "A": "attack",
+		"attack": "clear", "kill": "clear",
+		"a": "clear", "A": "clear", "k": "clear", "K": "clear",
 		"status": "status", "hp": "status",
 		"help": "help", "?": "help",
 	}
@@ -192,6 +195,7 @@ func TestLookupUniqueNamePrefix(t *testing.T) {
 		"invent": "inventory",
 		"tim":    "time",
 		"fle":    "flee",
+		"at":     "attr", // attack renamed to clear: "at" now uniquely prefixes attr
 	}
 	for in, want := range ok {
 		v, found := Default.Lookup(in)
@@ -205,7 +209,7 @@ func TestLookupUniqueNamePrefix(t *testing.T) {
 	}
 
 	// Exact wins: alias hit before any prefix reading.
-	exact := map[string]string{"inv": "inventory", "i": "inventory", "a": "attack", "l": "look"}
+	exact := map[string]string{"inv": "inventory", "i": "inventory", "a": "clear", "l": "look"}
 	for in, want := range exact {
 		v, found := Default.Lookup(in)
 		if !found || v.Name != want {
@@ -214,9 +218,10 @@ func TestLookupUniqueNamePrefix(t *testing.T) {
 	}
 
 	// Ambiguous prefixes fail (not guessed). Real collisions:
-	// in=inventory+inspect, lo=look+lock, at=attack+attr,
-	// c=channel+close, d=drop+describe, b=block+buy, p=page+…, …
-	for _, in := range []string{"in", "lo", "at", "un", "d", "c", "b", "p"} {
+	// in=inventory+inspect, lo=look+lock, c=clear+close+channel,
+	// d=drop+describe, b=block+buy, p=page+…, … ("at" now uniquely
+	// prefixes attr — attack renamed to clear).
+	for _, in := range []string{"in", "lo", "cl", "un", "d", "c", "b", "p"} {
 		if v, ok := Default.Lookup(in); ok {
 			t.Errorf("Lookup(%q) = %q, want fail (ambiguous verb-name prefix)", in, v.Name)
 		}
@@ -266,5 +271,55 @@ func TestSuggestEditDistance(t *testing.T) {
 	want := "You don't know how to do that. Did you mean 'north'? Try 'help'."
 	if g := Default.UnknownRefusal("norht"); g != want {
 		t.Errorf("UnknownRefusal(norht) = %q, want %q", g, want)
+	}
+}
+
+// S1: the `clear` verb's hidden aliases (attack, kill, a, k). Lookup
+// accepts them exactly like visible aliases (resolving to the
+// canonical name); Suggest's candidate set is names + VISIBLE aliases
+// only — a hidden alias is never returned as a suggestion. (Suggest
+// input "attack" returns no suggestion; "kill"/"k" land on visible
+// candidates within distance 2 — "sell"/"l" — which requirement 5's
+// candidate rule keeps; what must never happen is the hidden spelling
+// itself coming back.)
+func TestHiddenAliasesLookupAndSuggest(t *testing.T) {
+	// Lookup: every hidden alias resolves to the canonical verb.
+	for _, in := range []string{"attack", "kill", "a", "k", "ATTACK", "KILL", "A", "K"} {
+		v, ok := Default.Lookup(in)
+		if !ok {
+			t.Errorf("Lookup(%q): not found (hidden alias must resolve)", in)
+			continue
+		}
+		if v.Name != "clear" {
+			t.Errorf("Lookup(%q) = %q, want clear", in, v.Name)
+		}
+	}
+	if v, ok := Default.Lookup("clear"); !ok || v.Name != "clear" {
+		t.Errorf("Lookup(clear) = %q,%v; want clear", v.Name, ok)
+	}
+
+	// Suggest: a hidden alias is never the result — for the old
+	// spellings themselves and for their near-misses.
+	hidden := map[string]bool{"attack": true, "kill": true, "a": true, "k": true}
+	for _, in := range []string{"attack", "kill", "a", "k", "atk", "kil", "killl", "atack"} {
+		got, ok := Default.Suggest(in)
+		if ok && hidden[got] {
+			t.Errorf("Suggest(%q) = %q, hidden alias offered as a suggestion", in, got)
+		}
+	}
+	// Pinned DONE inputs:
+	if _, ok := Default.Suggest("attack"); ok {
+		t.Error(`Suggest("attack"): want no suggestion (distance ≥3 to every visible candidate)`)
+	}
+	// Suggest("clear") works: the canonical name is a candidate
+	// (distance 0). Near-misses to close/channel unchanged.
+	if got, ok := Default.Suggest("clear"); !ok || got != "clear" {
+		t.Errorf(`Suggest("clear") = %q,%v; want "clear",true`, got, ok)
+	}
+	if got, ok := Default.Suggest("clos"); !ok || got != "close" {
+		t.Errorf(`Suggest("clos") = %q,%v; want "close",true`, got, ok)
+	}
+	if got, ok := Default.Suggest("chanel"); !ok || got != "channel" {
+		t.Errorf(`Suggest("chanel") = %q,%v; want "channel",true`, got, ok)
 	}
 }

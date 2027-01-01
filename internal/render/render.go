@@ -10,9 +10,29 @@ package render
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/lee8oi/peermoor/internal/event"
 )
+
+// diedWords is the S2 per-pest finishing table (display only): a
+// chart's npc-<chartype-slug> id keys the slug directly. The killer
+// (the event's actor) reads the "you" line; everyone else in the
+// room reads the third-person line. A chart outside the table — and
+// a player subject, which takes the knocked-offline set below —
+// never consults it.
+var diedWords = map[string]struct{ you, others string }{
+	"road-tramp":        {"You filter out the spam blob.", "The spam blob is filtered out."},
+	"toll-taker":        {"You mute the reply troll.", "The reply troll is muted and wanders off."},
+	"flapper":           {"You smooth out the glitch gremlin.", "The glitch gremlin smooths out and fades away."},
+	"hot-aisle-crawler": {"You speed up the lag slug, and it zooms off.", "The lag slug speeds up and zooms off."},
+	"stray-ping":        {"You close the pop-up pest.", "The pop-up pest is closed."},
+	"loose-patch":       {"You untangle the cable and coil it up neatly.", "The tangled cable is untangled and neatly coiled."},
+}
+
+// isChartID reports whether a character ref id is a chart instance
+// (npc-<chartype-slug>); players carry ch_<hex> ids instead.
+func isChartID(id string) bool { return strings.HasPrefix(id, "npc-") }
 
 // Observer is the receiving session's view: the character instance id
 // used to match the event's recipient, and the display name used to
@@ -196,22 +216,22 @@ func Lines(ev event.Event, obs Observer, snap Snapshot) []string {
 
 	case event.TypeCombatStarted:
 		if second {
-			return []string{"You attack " + ev.Subject.Name + "."}
+			return []string{"You start clearing " + ev.Subject.Name + "."}
 		}
 		if obs.ID != "" && obs.ID == ev.Subject.ID {
 			// §4.15: the subject of an NPC-opened fight gets the
 			// defender line (the actor's session does not exist).
-			return []string{ev.Actor.Name + " attacks you."}
+			return []string{ev.Actor.Name + " starts a scuffle with you."}
 		}
-		return []string{ev.Actor.Name + " attacks " + ev.Subject.Name + "."}
+		return []string{ev.Actor.Name + " starts a scuffle with " + ev.Subject.Name + "."}
 
 	case event.TypeCombatDamage:
 		amount := num(ev, "amount")
 		if second {
-			return []string{fmt.Sprintf("You hit %s for %d. (HP %d→%d)",
+			return []string{fmt.Sprintf("You nudge %s for %d. (HP %d→%d)",
 				ev.Subject.Name, amount, num(ev, "hp_before"), num(ev, "hp_after"))}
 		}
-		return []string{fmt.Sprintf("%s hits %s for %d.", ev.Actor.Name, ev.Subject.Name, amount)}
+		return []string{fmt.Sprintf("%s nudges %s for %d.", ev.Actor.Name, ev.Subject.Name, amount)}
 
 	case event.TypeCombatMiss:
 		if second {
@@ -229,16 +249,29 @@ func Lines(ev event.Event, obs Observer, snap Snapshot) []string {
 		return []string{ev.Actor.Name + " breaks off."}
 
 	case event.TypeCharacterDied:
+		// S2: a chart subject takes the per-pest finishing line —
+		// the killer (the actor) reads the "you" form, everyone
+		// else the third-person form (a slug outside the table is
+		// cleared for both audiences). A player subject takes the
+		// knocked-offline set: the victim's own two-line notice
+		// (one-shot at the knock-out; no countdown ticks) and the
+		// one-line room view.
+		if isChartID(ev.Subject.ID) {
+			if w, ok := diedWords[strings.TrimPrefix(ev.Subject.ID, "npc-")]; ok {
+				if ev.Actor.ID != "" && obs.ID == ev.Actor.ID {
+					return []string{w.you}
+				}
+				return []string{w.others}
+			}
+			return []string{ev.Subject.Name + " is cleared."}
+		}
 		if second {
-			// D13 §4.9.1: two-line death notice for the victim
-			// (one-shot at death; no countdown ticks). Chart
-			// death rendering (others' view) is unchanged.
 			return []string{
-				"You are dead.",
-				"You will respawn at the Exchange in 10 seconds.",
+				"You've been knocked offline for a moment.",
+				"You'll be back online at The Exchange in 10 seconds.",
 			}
 		}
-		return []string{ev.Subject.Name + " is dead."}
+		return []string{ev.Subject.Name + " is knocked offline for a moment."}
 
 	case event.TypeCharacterRespawned:
 		room := ev.Room
@@ -246,9 +279,16 @@ func Lines(ev event.Event, obs Observer, snap Snapshot) []string {
 			room = str(ev, "room")
 		}
 		if second {
-			return []string{"You return to the lattice at " + roomName(snap, room) + "."}
+			return []string{"You're back online at " + roomName(snap, room) + "."}
 		}
-		return []string{ev.Subject.Name + " appears."}
+		// S2: the respawn site's room view branches on the subject
+		// — a chart pops back up, a player is back online. The
+		// session.connect "appears." line (above) is a different
+		// event and stays.
+		if isChartID(ev.Subject.ID) {
+			return []string{ev.Subject.Name + " pops back up, like things always do on the internet."}
+		}
+		return []string{ev.Subject.Name + " is back online."}
 
 	case event.TypeCharacterXPGained:
 		if second {
@@ -277,7 +317,7 @@ func Lines(ev event.Event, obs Observer, snap Snapshot) []string {
 		case "bought":
 			return []string{"You buy " + ev.Subject.Name + "."}
 		case "looted":
-			return []string{"You loot " + ev.Subject.Name + "."} // provisional wording
+			return []string{"You collect " + ev.Subject.Name + "."} // cause value stays "looted"
 		default: // picked_up
 			return []string{"You pick up " + ev.Subject.Name + "."}
 		}

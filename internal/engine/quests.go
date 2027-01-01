@@ -413,7 +413,8 @@ func (e *Engine) handleAbandon(charID string, p verbs.Parsed) Outcome {
 // line each — the commission's name and its next step. The §5.6
 // listing format is unspecified (gap reported), so the simplest
 // `name — next step` form stands, the step rendered as authored
-// (`<kind> <target>`). None accepted answers the pinned empty line
+// (`<kind> <target>`, save a kill step's display: "Clear <target>").
+// None accepted answers the pinned empty line
 // (the no-mail / no-channels empty-list precedent: a session line, no
 // event). Completed quests never list — the filter is status
 // accepted. Extra words never reach here: the parser refuses them
@@ -433,6 +434,12 @@ func (e *Engine) handleQuests(charID string, p verbs.Parsed) Outcome {
 				continue
 			}
 			s := q.Steps[qs.Step]
+			// S2 display: a kill step reads "Clear <target>"; every
+			// other kind stays `<kind> <target>` (data unchanged).
+			if s.Kind == content.StepKill {
+				lines = append(lines, fmt.Sprintf("%s — Clear %s", q.Name, s.Target))
+				continue
+			}
 			lines = append(lines, fmt.Sprintf("%s — %s %s", q.Name, s.Kind, s.Target))
 		}
 	}

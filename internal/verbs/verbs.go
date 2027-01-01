@@ -50,10 +50,15 @@ const (
 // and a verb missing from that map is a startup error.
 type Verb struct {
 	Name     string       // canonical, lower-case
-	Aliases  []string     // never a canonical name of any verb
+	Aliases  []string     // never a canonical name of any verb; shown in help listings
 	ArgShape ArgShape     // none | word | text | item | target
 	Targets  []TargetKind // what the verb may point at
 	Guild    string       // group for help and GUI panels
 	Summary  string       // one line, imperative
 	Hidden   bool         // omitted from the grouped help listing; lookup, parse and dispatch unchanged
+	// HiddenAliases resolve in Lookup/Parse exactly like Aliases but
+	// are never displayed (grouped listing, alias parentheses) and
+	// never offered by Suggest — the old spellings of a renamed verb
+	// stay typed-compatible while help shows only the canonical name.
+	HiddenAliases []string // never a canonical name of any verb
 }

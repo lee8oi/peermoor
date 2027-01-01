@@ -24,7 +24,7 @@ var sliceTable = []Verb{
 	{Name: "inventory", Aliases: []string{"i", "inv"}, ArgShape: ArgNone, Guild: GuildItems, Summary: "list what you carry"},
 	{Name: "get", Aliases: []string{"take"}, ArgShape: ArgItem, Targets: []TargetKind{TargetItem}, Guild: GuildItems, Summary: "pick up an item"},
 	{Name: "drop", ArgShape: ArgItem, Targets: []TargetKind{TargetItem}, Guild: GuildItems, Summary: "put an item on the ground"},
-	{Name: "attack", Aliases: []string{"kill", "a"}, ArgShape: ArgTarget, Targets: []TargetKind{TargetCharacter}, Guild: GuildCombat, Summary: "fight a character in the room"},
+	{Name: "clear", HiddenAliases: []string{"attack", "kill", "a", "k"}, ArgShape: ArgTarget, Targets: []TargetKind{TargetCharacter}, Guild: GuildCombat, Summary: "clear a pest in the room"},
 	{Name: "flee", ArgShape: ArgNone, Guild: GuildCombat, Summary: "leave a fight"},
 	{Name: "status", Aliases: []string{"hp"}, ArgShape: ArgNone, Guild: GuildSelf, Summary: "show your condition"},
 	{Name: "help", Aliases: []string{"?"}, ArgShape: ArgWord, Guild: GuildSelf, Summary: "list verbs, or one verb's usage"},
@@ -54,16 +54,17 @@ var sliceTable = []Verb{
 	{Name: "quests", Aliases: []string{"commissions"}, ArgShape: ArgNone, Guild: GuildSelf, Summary: "list accepted commissions and each one's next step"},
 }
 
-// Registry is a validated verb table with its lookup index. Names and
-// aliases share one namespace: every key is unique, case-insensitively.
+// Registry is a validated verb table with its lookup index. Names,
+// aliases and hidden aliases share one namespace: every key is
+// unique, case-insensitively.
 type Registry struct {
 	verbs []Verb
-	index map[string]int // lower-cased name or alias -> index into verbs
+	index map[string]int // lower-cased name, alias or hidden alias -> index into verbs
 }
 
-// New validates vs (unique names and aliases — a duplicate is an
-// error, never a last-wins map; non-empty name, Summary and Guild) and
-// returns an indexed registry.
+// New validates vs (unique names, aliases and hidden aliases — a
+// duplicate is an error, never a last-wins map; non-empty name,
+// Summary and Guild) and returns an indexed registry.
 func New(vs []Verb) (*Registry, error) {
 	idx := make(map[string]int, 2*len(vs))
 	for i, v := range vs {
@@ -76,9 +77,10 @@ func New(vs []Verb) (*Registry, error) {
 		if v.Guild == "" {
 			return nil, fmt.Errorf("verbs: verb %q has no guild", v.Name)
 		}
-		keys := make([]string, 0, 1+len(v.Aliases))
+		keys := make([]string, 0, 1+len(v.Aliases)+len(v.HiddenAliases))
 		keys = append(keys, v.Name)
 		keys = append(keys, v.Aliases...)
+		keys = append(keys, v.HiddenAliases...)
 		for _, k := range keys {
 			lk := strings.ToLower(k)
 			if _, dup := idx[lk]; dup {
@@ -108,12 +110,12 @@ func mustNew(vs []Verb) *Registry {
 // shipped table is a startup error, not a last-wins map.
 var Default = mustNew(sliceTable)
 
-// Lookup resolves word against names then aliases, case-insensitively
-// (exact match wins), then a unique verb-name prefix (C5 §3.2: a
-// prefix matching two or more verb names is not guessed and fails).
-// Aliases are never prefix-matched — only names. The returned verb
-// carries copies of its slice fields, so callers cannot corrupt the
-// registry.
+// Lookup resolves word against names, aliases then hidden aliases,
+// case-insensitively (exact match wins), then a unique verb-name
+// prefix (C5 §3.2: a prefix matching two or more verb names is not
+// guessed and fails). Aliases are never prefix-matched — only names.
+// The returned verb carries copies of its slice fields, so callers
+// cannot corrupt the registry.
 func (r *Registry) Lookup(word string) (Verb, bool) {
 	lk := strings.ToLower(word)
 	if i, ok := r.index[lk]; ok {
@@ -154,18 +156,21 @@ func (r *Registry) Verbs() []Verb {
 var suggestionDirections = []string{"north", "south", "east", "west"}
 
 // maxSuggestDist is the C4 edit-distance threshold (§5.6): only a
-// verb name, alias or direction within this distance is offered.
+// verb name, visible alias or direction within this distance is
+// offered. Hidden aliases are never candidates — a renamed verb's
+// old spellings stay typeable but never surface in `Did you mean`.
 const maxSuggestDist = 2
 
-// Suggest returns the closest known word — a verb name, alias or
-// direction — within edit distance 2 of word (case-insensitive), for
-// the C4 `Did you mean` line. Distance is Damerau-Levenshtein (OSA:
+// Suggest returns the closest known word — a verb name, visible alias
+// or direction — within edit distance 2 of word (case-insensitive),
+// for the C4 `Did you mean` line. Distance is Damerau-Levenshtein (OSA:
 // insert/delete/substitute + adjacent transposition), chosen over
 // plain Levenshtein so transpose typos like `norht` score 1 rather
 // than 2 (both still clear the ≤2 threshold for the pinned cases).
 // Candidates are scanned in table order (each verb's name then its
-// aliases), then the full directions; a strict improvement replaces
-// the best hit, so equal-distance ties keep the earliest candidate.
+// VISIBLE aliases — HiddenAliases are excluded), then the full
+// directions; a strict improvement replaces the best hit, so
+// equal-distance ties keep the earliest candidate.
 // ok=false when nothing is within the threshold (`xyzzy`).
 func (r *Registry) Suggest(word string) (string, bool) {
 	low := strings.ToLower(word)
@@ -244,6 +249,9 @@ func osaDistance(a, b string) int {
 func detach(v Verb) Verb {
 	if len(v.Aliases) > 0 {
 		v.Aliases = append([]string(nil), v.Aliases...)
+	}
+	if len(v.HiddenAliases) > 0 {
+		v.HiddenAliases = append([]string(nil), v.HiddenAliases...)
 	}
 	if len(v.Targets) > 0 {
 		v.Targets = append([]TargetKind(nil), v.Targets...)

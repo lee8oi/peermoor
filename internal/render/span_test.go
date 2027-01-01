@@ -25,10 +25,11 @@ func (k kindSnap) CharKind(id string) string {
 // spanTestSnap classifies the three characters the span tables use.
 func spanTestSnap() kindSnap {
 	return kindSnap{kinds: map[string]string{
-		"c-me":    KindPlayer,
-		"c-bob":   KindPlayer,
-		"c-tramp": KindHostile,
-		"c-clerk": KindNPC,
+		"c-me":           KindPlayer,
+		"c-bob":          KindPlayer,
+		"c-tramp":        KindHostile,
+		"npc-road-tramp": KindHostile,
+		"c-clerk":        KindNPC,
 	}}
 }
 
@@ -117,10 +118,16 @@ func TestEventSpansArrivalsAndDepartures(t *testing.T) {
 			want: []Span{{0, 3, KindPlayer}},
 		},
 		{
-			name: "character.respawned others",
-			ev:   event.Event{Type: event.TypeCharacterRespawned, Subject: char("c-tramp", "a road-tramp"), Room: "exchange"},
+			name: "character.respawned chart others",
+			ev:   event.Event{Type: event.TypeCharacterRespawned, Subject: char("npc-road-tramp", "a road-tramp"), Room: "exchange"},
 			obs:  Observer{ID: "c-me", Name: "alice"},
 			want: []Span{{0, 12, KindHostile}},
+		},
+		{
+			name: "character.respawned player others",
+			ev:   event.Event{Type: event.TypeCharacterRespawned, Subject: char("c-bob", "bob"), Room: "exchange"},
+			obs:  Observer{ID: "c-me", Name: "alice"},
+			want: []Span{{0, 3, KindPlayer}},
 		},
 		{
 			// Out-of-scope class: chat lines stay span-free (T19
@@ -173,14 +180,14 @@ func TestEventSpansCombatLines(t *testing.T) {
 			ev: event.Event{Type: event.TypeCombatStarted,
 				Actor: char("c-me", "alice"), Subject: char("c-tramp", "a road-tramp")},
 			obs:  Observer{ID: "c-x", Name: "cara"},
-			want: []Span{{0, 5, KindPlayer}, {14, 26, KindHostile}},
+			want: []Span{{0, 5, KindPlayer}, {28, 40, KindHostile}},
 		},
 		{
 			name: "combat.started actor view",
 			ev: event.Event{Type: event.TypeCombatStarted,
 				Actor: char("c-me", "alice"), Subject: char("c-tramp", "a road-tramp")},
 			obs:  alice,
-			want: []Span{{11, 23, KindHostile}},
+			want: []Span{{19, 31, KindHostile}},
 		},
 		{
 			name: "combat.started subject view",
@@ -195,7 +202,7 @@ func TestEventSpansCombatLines(t *testing.T) {
 				Actor: char("c-me", "alice"), Subject: char("c-tramp", "a road-tramp"),
 				Data: map[string]any{"amount": 4, "hp_before": 10, "hp_after": 6}},
 			obs:  Observer{ID: "c-x", Name: "cara"},
-			want: []Span{{0, 5, KindPlayer}, {11, 23, KindHostile}},
+			want: []Span{{0, 5, KindPlayer}, {13, 25, KindHostile}},
 		},
 		{
 			name: "combat.damage actor view",
@@ -203,7 +210,7 @@ func TestEventSpansCombatLines(t *testing.T) {
 				Actor: char("c-me", "alice"), Subject: char("c-tramp", "a road-tramp"),
 				Data: map[string]any{"amount": 4, "hp_before": 10, "hp_after": 6}},
 			obs:  alice,
-			want: []Span{{8, 20, KindHostile}},
+			want: []Span{{10, 22, KindHostile}},
 		},
 		{
 			name: "combat.miss third person",
@@ -234,18 +241,49 @@ func TestEventSpansCombatLines(t *testing.T) {
 			want: nil, // "You break off." names nobody
 		},
 		{
-			name: "character.died others",
+			name: "character.died player others",
 			ev: event.Event{Type: event.TypeCharacterDied,
-				Subject: char("c-tramp", "a road-tramp")},
+				Actor:   char("c-clerk", "mara"),
+				Subject: char("c-bob", "bob")},
 			obs:  Observer{ID: "c-me", Name: "alice"},
-			want: []Span{{0, 12, KindHostile}},
+			want: []Span{{0, 3, KindPlayer}},
 		},
 		{
-			name: "character.died victim",
+			name: "character.died player victim",
 			ev: event.Event{Type: event.TypeCharacterDied,
-				Subject: char("c-tramp", "a road-tramp")},
-			obs:  Observer{ID: "c-tramp", Name: "a road-tramp"},
+				Actor:   char("c-clerk", "mara"),
+				Subject: char("c-bob", "bob")},
+			obs:  Observer{ID: "c-bob", Name: "bob"},
 			want: nil, // the two You-lines name nobody else
+		},
+		{
+			// S2: the per-pest finishing line spells the creature
+			// in prose ("The spam blob is filtered out.") — the
+			// subject's name sits at no span offset, so the span
+			// is omitted (plain text always renders).
+			name: "character.died per-pest others (span omitted)",
+			ev: event.Event{Type: event.TypeCharacterDied,
+				Actor:   char("c-me", "alice"),
+				Subject: char("npc-road-tramp", "a road-tramp")},
+			obs:  Observer{ID: "c-x", Name: "cara"},
+			want: nil,
+		},
+		{
+			name: "character.died per-pest killer view (span omitted)",
+			ev: event.Event{Type: event.TypeCharacterDied,
+				Actor:   char("c-me", "alice"),
+				Subject: char("npc-road-tramp", "a road-tramp")},
+			obs:  alice,
+			want: nil, // "You filter out the spam blob." names no ref
+		},
+		{
+			// The generic fallback line still leads with the name.
+			name: "character.died chart generic others",
+			ev: event.Event{Type: event.TypeCharacterDied,
+				Actor:   char("c-me", "alice"),
+				Subject: char("npc-notification-gnat", "a notification gnat")},
+			obs:  Observer{ID: "c-x", Name: "cara"},
+			want: []Span{{0, 19, KindNPC}},
 		},
 	}
 	for _, tc := range cases {

@@ -271,8 +271,8 @@ var eventCases = []struct {
 		ev:        event.Event{Type: event.TypeCombatStarted, Room: "spur", Actor: char("c-me", "mara"), Subject: char("c-tramp", "a road-tramp")},
 		actor:     Observer{ID: "c-me", Name: "mara"},
 		others:    Observer{ID: "c-x", Name: "bob"},
-		wantActor: []string{"You attack a road-tramp."},
-		wantOther: []string{"mara attacks a road-tramp."},
+		wantActor: []string{"You start clearing a road-tramp."},
+		wantOther: []string{"mara starts a scuffle with a road-tramp."},
 	},
 	{
 		name: "combat.damage",
@@ -281,8 +281,8 @@ var eventCases = []struct {
 			Data: map[string]any{"amount": 2, "hp_before": 10, "hp_after": 8}},
 		actor:     Observer{ID: "c-me", Name: "mara"},
 		others:    Observer{ID: "c-x", Name: "bob"},
-		wantActor: []string{"You hit a road-tramp for 2. (HP 10→8)"},
-		wantOther: []string{"mara hits a road-tramp for 2."},
+		wantActor: []string{"You nudge a road-tramp for 2. (HP 10→8)"},
+		wantOther: []string{"mara nudges a road-tramp for 2."},
 	},
 	{
 		name:      "combat.miss",
@@ -318,8 +318,8 @@ var eventCases = []struct {
 			Actor: char("c-kill", "the broker"), Subject: char("c-me", "mara")},
 		actor:     Observer{ID: "c-me", Name: "mara"},
 		others:    Observer{ID: "c-x", Name: "bob"},
-		wantActor: []string{"You are dead.", "You will respawn at the Exchange in 10 seconds."},
-		wantOther: []string{"mara is dead."},
+		wantActor: []string{"You've been knocked offline for a moment.", "You'll be back online at The Exchange in 10 seconds."},
+		wantOther: []string{"mara is knocked offline for a moment."},
 	},
 	{
 		name: "character.respawned",
@@ -327,8 +327,8 @@ var eventCases = []struct {
 			Actor: event.Ref{}, Subject: char("c-me", "mara")},
 		actor:     Observer{ID: "c-me", Name: "mara"},
 		others:    Observer{ID: "c-x", Name: "bob"},
-		wantActor: []string{"You return to the lattice at The Spur."},
-		wantOther: []string{"mara appears."},
+		wantActor: []string{"You're back online at The Spur."},
+		wantOther: []string{"mara is back online."},
 	},
 	{
 		name: "character.xp_gained",
@@ -556,21 +556,21 @@ func TestLinesUnknownTypeRendersNothing(t *testing.T) {
 
 // subjectLine pins the §4.15 §5.6 amendment: the subject of
 // combat.started (the defender in an NPC-opened fight) sees
-// "<attacker> attacks you."; everyone else keeps the third-person
-// line.
+// "<attacker> starts a scuffle with you."; everyone else keeps the
+// third-person line.
 func TestCombatStartedSubjectLine(t *testing.T) {
 	ev := event.Event{Type: event.TypeCombatStarted, Room: "spur",
 		Actor: char("c-tramp", "a road-tramp"), Subject: char("c-me", "mara")}
 
 	got := Lines(ev, Observer{ID: "c-me", Name: "mara"}, stubSnap{})
-	if len(got) != 1 || got[0] != "a road-tramp attacks you." {
-		t.Errorf("subject lines = %q, want [\"a road-tramp attacks you.\"]", got)
+	if len(got) != 1 || got[0] != "a road-tramp starts a scuffle with you." {
+		t.Errorf("subject lines = %q, want [\"a road-tramp starts a scuffle with you.\"]", got)
 	}
 
 	// A mere room-mate keeps the third-person line.
 	got = Lines(ev, Observer{ID: "c-x", Name: "bob"}, stubSnap{})
-	if len(got) != 1 || got[0] != "a road-tramp attacks mara." {
-		t.Errorf("other lines = %q, want [\"a road-tramp attacks mara.\"]", got)
+	if len(got) != 1 || got[0] != "a road-tramp starts a scuffle with mara." {
+		t.Errorf("other lines = %q, want [\"a road-tramp starts a scuffle with mara.\"]", got)
 	}
 }
 
@@ -625,5 +625,92 @@ func TestMailSentSubjectLine(t *testing.T) {
 	}
 	if got := Lines(ev, Observer{ID: "c-x", Name: "cara"}, stubSnap{}); got != nil {
 		t.Errorf("other lines = %q, want nil", got)
+	}
+}
+
+// S2 section A: a chart subject's character.died renders the
+// per-pest finishing line — the killer (the event's actor) reads the
+// "you" form, everyone else the third-person form — for all six
+// slugs plus the generic "<name> is cleared." fallback for any other
+// chart. Player subjects take the knocked-offline set (pinned in the
+// §5.6 table above).
+func TestChartDiedPerPestLines(t *testing.T) {
+	cases := []struct {
+		slug   string
+		name   string
+		you    string
+		others string
+	}{
+		{"road-tramp", "a spam blob",
+			"You filter out the spam blob.", "The spam blob is filtered out."},
+		{"toll-taker", "a reply troll",
+			"You mute the reply troll.", "The reply troll is muted and wanders off."},
+		{"flapper", "a glitch gremlin",
+			"You smooth out the glitch gremlin.", "The glitch gremlin smooths out and fades away."},
+		{"hot-aisle-crawler", "a lag slug",
+			"You speed up the lag slug, and it zooms off.", "The lag slug speeds up and zooms off."},
+		{"stray-ping", "a pop-up pest",
+			"You close the pop-up pest.", "The pop-up pest is closed."},
+		{"loose-patch", "a tangled cable",
+			"You untangle the cable and coil it up neatly.", "The tangled cable is untangled and neatly coiled."},
+	}
+	for _, tc := range cases {
+		t.Run(tc.slug, func(t *testing.T) {
+			ev := event.Event{Type: event.TypeCharacterDied, Room: "spur",
+				Actor:   char("ch_k", "mara"),
+				Subject: char("npc-"+tc.slug, tc.name)}
+			if got := Lines(ev, Observer{ID: "ch_k", Name: "mara"}, stubSnap{}); len(got) != 1 || got[0] != tc.you {
+				t.Errorf("killer lines = %#v, want [%q]", got, tc.you)
+			}
+			if got := Lines(ev, Observer{ID: "ch_x", Name: "bob"}, stubSnap{}); len(got) != 1 || got[0] != tc.others {
+				t.Errorf("others lines = %#v, want [%q]", got, tc.others)
+			}
+		})
+	}
+
+	// Generic fallback: any chart outside the six — both audiences
+	// read the same cleared line.
+	generic := event.Event{Type: event.TypeCharacterDied, Room: "spur",
+		Actor:   char("ch_k", "mara"),
+		Subject: char("npc-notification-gnat", "a notification gnat")}
+	for _, obs := range []Observer{{ID: "ch_k", Name: "mara"}, {ID: "ch_x", Name: "bob"}} {
+		if got := Lines(generic, obs, stubSnap{}); len(got) != 1 || got[0] != "a notification gnat is cleared." {
+			t.Errorf("observer %q lines = %#v, want [%q]", obs.ID, got, "a notification gnat is cleared.")
+		}
+	}
+}
+
+// S2 section B (respawn site): the room view of character.respawned
+// branches on the subject — a player is back online, a chart pops
+// back up. The session.connected "appears." line is a different
+// event and stays (pinned in the §5.6 table above).
+func TestRespawnRoomViewBranchesOnSubject(t *testing.T) {
+	player := event.Event{Type: event.TypeCharacterRespawned, Room: "exchange",
+		Subject: char("ch_me", "mara")}
+	if got := Lines(player, Observer{ID: "ch_x", Name: "bob"}, stubSnap{}); len(got) != 1 || got[0] != "mara is back online." {
+		t.Errorf("player room view = %#v, want [\"mara is back online.\"]", got)
+	}
+	chart := event.Event{Type: event.TypeCharacterRespawned, Room: "spur",
+		Subject: char("npc-flapper", "a glitch gremlin")}
+	want := "a glitch gremlin pops back up, like things always do on the internet."
+	if got := Lines(chart, Observer{ID: "ch_x", Name: "bob"}, stubSnap{}); len(got) != 1 || got[0] != want {
+		t.Errorf("chart room view = %#v, want [%q]", got, want)
+	}
+	// The victim's own return line (actor view).
+	if got := Lines(player, Observer{ID: "ch_me", Name: "mara"}, stubSnap{}); len(got) != 1 || got[0] != "You're back online at The Exchange." {
+		t.Errorf("victim return lines = %#v, want the back-online line", got)
+	}
+}
+
+// S2 swap: item.acquired with cause "looted" displays "collect" —
+// the cause VALUE stays "looted" (data untouched).
+func TestLootCauseDisplaysCollect(t *testing.T) {
+	ev := event.Event{Type: event.TypeItemAcquired,
+		Actor:   char("ch_me", "mara"),
+		Subject: item("i-1", "a brass tag"),
+		Data:    map[string]any{"cause": "looted"}}
+	got := Lines(ev, Observer{ID: "ch_me", Name: "mara"}, stubSnap{})
+	if len(got) != 1 || got[0] != "You collect a brass tag." {
+		t.Errorf("looted lines = %#v, want [\"You collect a brass tag.\"]", got)
 	}
 }

@@ -210,3 +210,23 @@ func TestQuestsListing(t *testing.T) {
 		t.Errorf("next_seq = %d, want 3 (talk reply + accepted only)", got)
 	}
 }
+
+// S2 display: a kill step in the `quests` listing reads
+// `name — Clear <target>` — the StepKill data kind stays "kill",
+// only the player-facing rendering changes.
+func TestQuestsListingKillStepClears(t *testing.T) {
+	q := content.Quest{
+		ID: "cull-the-clickbait", Name: "Cull the Clickbait", Giver: "traceroute",
+		Steps: []content.QuestStep{{Kind: content.StepKill, Target: "clickbait-crab"}},
+	}
+	e, sink := talkFixture(t, 304, q)
+	e.st.Characters["ch_aaa"].Quests = map[string]*store.QuestState{
+		"cull-the-clickbait": {Status: store.QuestAccepted},
+	}
+
+	runLine(t, e, sink, "quests")
+	if it := <-sink.C(); it.Event != nil || it.Refusal != "" ||
+		len(it.Lines) != 1 || it.Lines[0] != "Cull the Clickbait — Clear clickbait-crab" {
+		t.Errorf("quests (kill step) = %+v, want %q", it, "Cull the Clickbait — Clear clickbait-crab")
+	}
+}

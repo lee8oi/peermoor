@@ -606,7 +606,7 @@ func sliceArea5Text(t *testing.T, tc *sliceText) {
 	tc.wait(t, "Tracy, the route runner arrives.", 30*time.Second)
 	tc.send(t, "say commission")
 	tc.wait(t, `You say, "commission"`, 10*time.Second)
-	tc.wait(t, `Tracy, the route runner says, "Walk the north corner to The Next Corner, break the glitch gremlin in Comment Alley, and bring back a lost label. That is the commission."`, 10*time.Second)
+	tc.wait(t, `Tracy, the route runner says, "Lost label, last seen near The Lost Posts. There's a glitch gremlin in Comment Alley that keeps peeling them off. Bring one back and I'll make it worth your while."`, 10*time.Second)
 	tc.wait(t, "You accept the commission: Find the Lost Label.", 10*time.Second)
 
 	// The goto step: north through the Next Hop to the Blackhole —
@@ -636,11 +636,11 @@ func sliceArea5Text(t *testing.T, tc *sliceText) {
 		}
 		tc.wait(t, "a pop-up pest arrives.", 30*time.Second)
 		tc.send(t, "attack a pop-up pest")
-		tc.wait(t, "You attack a pop-up pest.", 10*time.Second)
-		if tc.waitAny(t, 60*time.Second, "a pop-up pest is dead.", "You are dead.") == "a pop-up pest is dead." {
+		tc.wait(t, "You start clearing a pop-up pest.", 10*time.Second)
+		if tc.waitAny(t, 60*time.Second, "You close the pop-up pest.", "You've been knocked offline for a moment.") == "You close the pop-up pest." {
 			break
 		}
-		tc.wait(t, "You return to the lattice at The Exchange.", 90*time.Second)
+		tc.wait(t, "You're back online at The Exchange.", 90*time.Second)
 	}
 	tc.wait(t, "You gain 5 XP. (total 25)", 10*time.Second)
 
@@ -653,13 +653,13 @@ func sliceArea5Text(t *testing.T, tc *sliceText) {
 		}
 		tc.send(t, "go west")
 		tc.wait(t, "You go west.", 10*time.Second)
-		tc.wait(t, "a glitch gremlin attacks you.", 10*time.Second)
+		tc.wait(t, "a glitch gremlin starts a scuffle with you.", 10*time.Second)
 		tc.wait(t, "\r\n\r\nComment Alley", 10*time.Second)
 		tc.send(t, "attack a glitch gremlin")
-		if tc.waitAny(t, 75*time.Second, "a glitch gremlin is dead.", "You are dead.") == "a glitch gremlin is dead." {
+		if tc.waitAny(t, 75*time.Second, "You smooth out the glitch gremlin.", "You've been knocked offline for a moment.") == "You smooth out the glitch gremlin." {
 			break
 		}
-		tc.wait(t, "You return to the lattice at The Exchange.", 90*time.Second)
+		tc.wait(t, "You're back online at The Exchange.", 90*time.Second)
 	}
 	tc.wait(t, "You gain 16 XP. (total 41)", 10*time.Second)
 	tc.wait(t, "You reach level 3.", 10*time.Second)
@@ -721,7 +721,7 @@ func sliceArea5WS(t *testing.T, wc *sliceWS) {
 	wc.waitLine(t, "Tracy, the route runner arrives.", 30*time.Second)
 	wc.sendInput(t, "say commission")
 	wc.waitLine(t, `You say, "commission"`, 10*time.Second)
-	wc.waitLine(t, `Tracy, the route runner says, "Walk the north corner to The Next Corner, break the glitch gremlin in Comment Alley, and bring back a lost label. That is the commission."`, 10*time.Second)
+	wc.waitLine(t, `Tracy, the route runner says, "Lost label, last seen near The Lost Posts. There's a glitch gremlin in Comment Alley that keeps peeling them off. Bring one back and I'll make it worth your while."`, 10*time.Second)
 	wc.waitLine(t, "You accept the commission: Find the Lost Label.", 10*time.Second)
 
 	// The goto step, text twin: You-go → advance → §5.5 block.
@@ -748,11 +748,11 @@ func sliceArea5WS(t *testing.T, wc *sliceWS) {
 		}
 		wc.waitLine(t, "a pop-up pest arrives.", 30*time.Second)
 		wc.sendInput(t, "attack a pop-up pest")
-		wc.waitLine(t, "You attack a pop-up pest.", 10*time.Second)
-		if wc.waitAnyLine(t, 60*time.Second, "a pop-up pest is dead.", "You are dead.") == "a pop-up pest is dead." {
+		wc.waitLine(t, "You start clearing a pop-up pest.", 10*time.Second)
+		if wc.waitAnyLine(t, 60*time.Second, "You close the pop-up pest.", "You've been knocked offline for a moment.") == "You close the pop-up pest." {
 			break
 		}
-		wc.waitLine(t, "You return to the lattice at The Exchange.", 90*time.Second)
+		wc.waitLine(t, "You're back online at The Exchange.", 90*time.Second)
 	}
 	wc.waitLine(t, "You gain 5 XP. (total 25)", 10*time.Second)
 
@@ -765,13 +765,13 @@ func sliceArea5WS(t *testing.T, wc *sliceWS) {
 		}
 		wc.sendInput(t, "go west")
 		wc.waitLine(t, "You go west.", 10*time.Second)
-		wc.waitLine(t, "a glitch gremlin attacks you.", 10*time.Second)
+		wc.waitLine(t, "a glitch gremlin starts a scuffle with you.", 10*time.Second)
 		wc.waitLine(t, "\n\nComment Alley", 10*time.Second)
 		wc.sendInput(t, "attack a glitch gremlin")
-		if wc.waitAnyLine(t, 75*time.Second, "a glitch gremlin is dead.", "You are dead.") == "a glitch gremlin is dead." {
+		if wc.waitAnyLine(t, 75*time.Second, "You smooth out the glitch gremlin.", "You've been knocked offline for a moment.") == "You smooth out the glitch gremlin." {
 			break
 		}
-		wc.waitLine(t, "You return to the lattice at The Exchange.", 90*time.Second)
+		wc.waitLine(t, "You're back online at The Exchange.", 90*time.Second)
 	}
 	wc.waitLine(t, "You gain 16 XP. (total 41)", 10*time.Second)
 	wc.waitLine(t, "You reach level 3.", 10*time.Second)
@@ -858,7 +858,7 @@ func (tc *sliceText) walkToRack(t *testing.T, confirmPatrol bool) {
 		tc.wait(t, "Casey, the stall keeper arrives.", 30*time.Second)
 		tc.send(t, "say commission")
 		tc.wait(t, `You say, "commission"`, 10*time.Second)
-		tc.wait(t, `Casey, the stall keeper says, "Walk the Quiet Aisle to the Back Stall, break the lag slug, and bring back a meme pin. That is the commission."`, 10*time.Second)
+		tc.wait(t, `Casey, the stall keeper says, "A lag slug has moved into the Back Stall and business is crawling. Clear it out and bring me the meme pin it's sitting on."`, 10*time.Second)
 		tc.wait(t, "You accept the commission: Clear the Back Stall.", 10*time.Second)
 		tc.wait(t, "Casey, the stall keeper leaves north.", 30*time.Second)
 	}
@@ -876,7 +876,7 @@ func (tc *sliceText) walkToRack(t *testing.T, confirmPatrol bool) {
 	}
 	tc.send(t, "go north")
 	tc.wait(t, "You go north.", 10*time.Second)
-	tc.wait(t, "a lag slug attacks you.", 10*time.Second)
+	tc.wait(t, "a lag slug starts a scuffle with you.", 10*time.Second)
 	tc.wait(t, "\r\n\r\nThe Back Stall", 10*time.Second)
 }
 
@@ -902,7 +902,7 @@ func (wc *sliceWS) walkToRack(t *testing.T, confirmPatrol bool) {
 		wc.waitLine(t, "Casey, the stall keeper arrives.", 30*time.Second)
 		wc.sendInput(t, "say commission")
 		wc.waitLine(t, `You say, "commission"`, 10*time.Second)
-		wc.waitLine(t, `Casey, the stall keeper says, "Walk the Quiet Aisle to the Back Stall, break the lag slug, and bring back a meme pin. That is the commission."`, 10*time.Second)
+		wc.waitLine(t, `Casey, the stall keeper says, "A lag slug has moved into the Back Stall and business is crawling. Clear it out and bring me the meme pin it's sitting on."`, 10*time.Second)
 		wc.waitLine(t, "You accept the commission: Clear the Back Stall.", 10*time.Second)
 		wc.waitLine(t, "Casey, the stall keeper leaves north.", 30*time.Second)
 	}
@@ -919,7 +919,7 @@ func (wc *sliceWS) walkToRack(t *testing.T, confirmPatrol bool) {
 	}
 	wc.sendInput(t, "go north")
 	wc.waitLine(t, "You go north.", 10*time.Second)
-	wc.waitLine(t, "a lag slug attacks you.", 10*time.Second)
+	wc.waitLine(t, "a lag slug starts a scuffle with you.", 10*time.Second)
 	wc.waitLine(t, "\n\nThe Back Stall", 10*time.Second)
 }
 
@@ -948,10 +948,10 @@ func sliceArea6Text(t *testing.T, tc *sliceText) {
 			tc.walkToRack(t, false)
 		}
 		tc.send(t, "attack a lag slug")
-		if tc.waitAny(t, 75*time.Second, "a lag slug is dead.", "You are dead.") == "a lag slug is dead." {
+		if tc.waitAny(t, 75*time.Second, "You speed up the lag slug, and it zooms off.", "You've been knocked offline for a moment.") == "You speed up the lag slug, and it zooms off." {
 			break
 		}
-		tc.wait(t, "You return to the lattice at The Exchange.", 90*time.Second)
+		tc.wait(t, "You're back online at The Exchange.", 90*time.Second)
 	}
 	tc.wait(t, "You gain 18 XP. (total 59)", 10*time.Second)
 	tc.wait(t, "a lag slug drops a meme pin.", 10*time.Second)
@@ -983,7 +983,7 @@ func sliceArea6Text(t *testing.T, tc *sliceText) {
 	tc.wait(t, "\r\n\r\nThe Meme Market", 10*time.Second)
 	tc.waitAny(t, 30*time.Second, "Also here: Casey, the stall keeper", "Casey, the stall keeper arrives.")
 	tc.send(t, "talk casey")
-	tc.wait(t, `Casey, the stall keeper says, "Walk the Quiet Aisle to the Back Stall, break the lag slug, and bring back a meme pin. That is the commission."`, 10*time.Second)
+	tc.wait(t, `Casey, the stall keeper says, "A lag slug has moved into the Back Stall and business is crawling. Clear it out and bring me the meme pin it's sitting on."`, 10*time.Second)
 	tc.wait(t, "You complete Clear the Back Stall. (+20 marks)", 10*time.Second)
 	tc.send(t, "status")
 	tc.wait(t, "XP 59/60 — 53 marks", 10*time.Second)
@@ -1025,10 +1025,10 @@ func sliceArea6WS(t *testing.T, wc *sliceWS) {
 			wc.walkToRack(t, false)
 		}
 		wc.sendInput(t, "attack a lag slug")
-		if wc.waitAnyLine(t, 75*time.Second, "a lag slug is dead.", "You are dead.") == "a lag slug is dead." {
+		if wc.waitAnyLine(t, 75*time.Second, "You speed up the lag slug, and it zooms off.", "You've been knocked offline for a moment.") == "You speed up the lag slug, and it zooms off." {
 			break
 		}
-		wc.waitLine(t, "You return to the lattice at The Exchange.", 90*time.Second)
+		wc.waitLine(t, "You're back online at The Exchange.", 90*time.Second)
 	}
 	wc.waitLine(t, "You gain 18 XP. (total 59)", 10*time.Second)
 	wc.waitLine(t, "a lag slug drops a meme pin.", 10*time.Second)
@@ -1057,7 +1057,7 @@ func sliceArea6WS(t *testing.T, wc *sliceWS) {
 	wc.waitLine(t, "\n\nThe Meme Market", 10*time.Second)
 	wc.waitAnyLine(t, 30*time.Second, "Also here: Casey, the stall keeper", "Casey, the stall keeper arrives.")
 	wc.sendInput(t, "talk casey")
-	wc.waitLine(t, `Casey, the stall keeper says, "Walk the Quiet Aisle to the Back Stall, break the lag slug, and bring back a meme pin. That is the commission."`, 10*time.Second)
+	wc.waitLine(t, `Casey, the stall keeper says, "A lag slug has moved into the Back Stall and business is crawling. Clear it out and bring me the meme pin it's sitting on."`, 10*time.Second)
 	wc.waitLine(t, "You complete Clear the Back Stall. (+20 marks)", 10*time.Second)
 	wc.sendInput(t, "status")
 	wc.waitLine(t, "XP 59/60 — 53 marks", 10*time.Second)
@@ -1230,11 +1230,11 @@ func sliceTextPass(t *testing.T, sv *sliceServe) {
 			tc.walkToStub(t)
 		}
 		tc.send(t, "attack a spam blob")
-		tc.wait(t, "You attack a spam blob.", 10*time.Second)
-		if tc.waitAny(t, 30*time.Second, "a spam blob is dead.", "You are dead.") == "a spam blob is dead." {
+		tc.wait(t, "You start clearing a spam blob.", 10*time.Second)
+		if tc.waitAny(t, 30*time.Second, "You filter out the spam blob.", "You've been knocked offline for a moment.") == "You filter out the spam blob." {
 			break
 		}
-		tc.wait(t, "You return to the lattice at The Exchange.", 90*time.Second)
+		tc.wait(t, "You're back online at The Exchange.", 90*time.Second)
 	}
 	tc.wait(t, "You gain 6 XP. (total 6)", 10*time.Second)
 	tc.send(t, "status")
@@ -1262,11 +1262,11 @@ func sliceTextPass(t *testing.T, sv *sliceServe) {
 			tc.walkToCut(t)
 		}
 		tc.send(t, "attack a reply troll")
-		tc.wait(t, "You attack a reply troll.", 10*time.Second)
-		if tc.waitAny(t, 30*time.Second, "a reply troll is dead.", "You are dead.") == "a reply troll is dead." {
+		tc.wait(t, "You start clearing a reply troll.", 10*time.Second)
+		if tc.waitAny(t, 30*time.Second, "You mute the reply troll.", "You've been knocked offline for a moment.") == "You mute the reply troll." {
 			break
 		}
-		tc.wait(t, "You return to the lattice at The Exchange.", 90*time.Second)
+		tc.wait(t, "You're back online at The Exchange.", 90*time.Second)
 	}
 	tc.wait(t, "You gain 14 XP. (total 20)", 10*time.Second)
 	tc.wait(t, "You reach level 2.", 10*time.Second)
@@ -1384,11 +1384,11 @@ func sliceWSPass(t *testing.T, sv *sliceServe) {
 			wc.walkToStub(t)
 		}
 		wc.sendInput(t, "attack a spam blob")
-		wc.waitLine(t, "You attack a spam blob.", 10*time.Second)
-		if wc.waitAnyLine(t, 30*time.Second, "a spam blob is dead.", "You are dead.") == "a spam blob is dead." {
+		wc.waitLine(t, "You start clearing a spam blob.", 10*time.Second)
+		if wc.waitAnyLine(t, 30*time.Second, "You filter out the spam blob.", "You've been knocked offline for a moment.") == "You filter out the spam blob." {
 			break
 		}
-		wc.waitLine(t, "You return to the lattice at The Exchange.", 90*time.Second)
+		wc.waitLine(t, "You're back online at The Exchange.", 90*time.Second)
 	}
 	wc.waitLine(t, "You gain 6 XP. (total 6)", 10*time.Second)
 	wc.sendInput(t, "status")
@@ -1414,11 +1414,11 @@ func sliceWSPass(t *testing.T, sv *sliceServe) {
 			wc.walkToCut(t)
 		}
 		wc.sendInput(t, "attack a reply troll")
-		wc.waitLine(t, "You attack a reply troll.", 10*time.Second)
-		if wc.waitAnyLine(t, 30*time.Second, "a reply troll is dead.", "You are dead.") == "a reply troll is dead." {
+		wc.waitLine(t, "You start clearing a reply troll.", 10*time.Second)
+		if wc.waitAnyLine(t, 30*time.Second, "You mute the reply troll.", "You've been knocked offline for a moment.") == "You mute the reply troll." {
 			break
 		}
-		wc.waitLine(t, "You return to the lattice at The Exchange.", 90*time.Second)
+		wc.waitLine(t, "You're back online at The Exchange.", 90*time.Second)
 	}
 	wc.waitLine(t, "You gain 14 XP. (total 20)", 10*time.Second)
 	wc.waitLine(t, "You reach level 2.", 10*time.Second)

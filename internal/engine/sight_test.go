@@ -39,7 +39,7 @@ func filterTypes(l *event.Log, ty string) []event.Event {
 
 // A player stepping into an aggressive chart's room is attacked the
 // same tick (sight runs after the drain), and the subject sees
-// "<attacker> attacks you." (§4.15 render amendment).
+// "<attacker> starts a scuffle with you." (§4.15 render amendment).
 func TestSightAggressiveChartAttacksOnEnter(t *testing.T) {
 	e := newTestEngine(70)
 	setChart(t, e, "road-tramp", func(c *content.Chartype) { c.Aggressive = true })
@@ -70,8 +70,8 @@ func TestSightAggressiveChartAttacksOnEnter(t *testing.T) {
 
 	// The subject's view of the event (§4.15 / §5.6).
 	lines := render.Lines(started, render.Observer{ID: "ch_aaa", Name: "alice"}, RenderView(e.Published()))
-	if len(lines) != 1 || lines[0] != "a road-tramp attacks you." {
-		t.Errorf("subject lines = %q, want [\"a road-tramp attacks you.\"]", lines)
+	if len(lines) != 1 || lines[0] != "a road-tramp starts a scuffle with you." {
+		t.Errorf("subject lines = %q, want [\"a road-tramp starts a scuffle with you.\"]", lines)
 	}
 }
 

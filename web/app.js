@@ -820,7 +820,14 @@ function feedPhrase(ev) {
   const s = ev.subject || {};
   const d = ev.data || {};
   const subject = s.name && s.name === sessionName ? "you" : s.name || "";
-  const cause = { picked_up: "picked up", looted: "looted", bought: "bought" };
+  const cause = { picked_up: "picked up", looted: "collected", bought: "bought" };
+  // S2 feed wording: a chart subject (npc-<slug>) reads "is
+  // cleared"; a player subject reads the knocked-offline phrasing.
+  // Event names and payloads are untouched — these rows are display.
+  const isChart = (s.id || "").indexOf("npc-") === 0;
+  const cleared = subject + " is cleared";
+  const offline =
+    subject === "you" ? "you were knocked offline" : subject + " was knocked offline";
 
   switch (ev.type) {
     case "room.entered":
@@ -834,15 +841,16 @@ function feedPhrase(ev) {
     case "notice.posted":
       return "notice: " + (d.text || "");
     case "combat.started":
-      return (a.name || "") + " attacked " + subject;
+      return (a.name || "") + " started a scuffle with " + subject;
     case "combat.damage":
-      return (a.name || "") + " hit " + subject + " for " + d.amount;
+      return (a.name || "") + " nudged " + subject + " for " + d.amount;
     case "combat.miss":
       return (a.name || "") + " missed " + subject;
     case "combat.ended":
-      return d.reason === "died" ? subject + " died" : (a.name || "") + " broke off";
+      if (d.reason !== "died") return (a.name || "") + " broke off";
+      return isChart ? cleared : offline;
     case "character.died":
-      return subject + " died";
+      return isChart ? cleared : offline;
     case "character.level_up":
       return subject + " reached level " + d.level;
     case "item.dropped":

@@ -1,8 +1,10 @@
 package engine
 
 import (
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lee8oi/peermoor/internal/event"
 	"github.com/lee8oi/peermoor/internal/store"
@@ -376,5 +378,60 @@ func TestPlayerVictimGrantsNoXPOrDrops(t *testing.T) {
 		t.Errorf("items = %d, want 3 (players drop nothing; the three seeded records stand)", n)
 	} else if it := e.st.Items[0]; it.Itemtype != "prefix" || it.Room != "lost-property-corner" {
 		t.Errorf("item = %+v, want the seeded prefix on Lost Property Corner's ground", it)
+	}
+}
+
+// S1: `clear` drives the identical fight path the combat verb always
+// took — same combat.started event (payload-equal, `At` aside) and
+// the same engagement — and every hidden alias (attack, kill, a, k)
+// resolves to that same handler.
+func TestClearOpensFightAndHiddenAliasesShareHandler(t *testing.T) {
+	// `clear <victim>` on a hostile fixture opens the fight.
+	e := killEngine(t, 1, "road-tramp", "road-tramp", "spur")
+	sink := NewSink(32)
+	e.Subscribe("ch_aaa", sink)
+	t.Cleanup(func() {
+		e.Unsubscribe(sink)
+		sink.Close()
+	})
+	e.SubmitLine(sink, "clear road-tramp")
+	if err := e.Step(); err != nil {
+		t.Fatalf("clear Step: %v", err)
+	}
+	starts := eventsOf(e.log, event.TypeCombatStarted)
+	if len(starts) != 1 || starts[0].Subject.ID != "npc-vic" {
+		t.Fatalf("clear road-tramp → combat.started = %+v, want one on npc-vic", starts)
+	}
+	if len(e.combat) != 1 {
+		t.Fatalf("engagements = %d, want 1", len(e.combat))
+	}
+	clearEv := starts[0]
+	clearEv.At = time.Time{} // wall clock differs per engine
+
+	// Each hidden alias on a fresh engine: the identical event and
+	// engagement — the rename changed the spelling, not the path.
+	for _, line := range []string{"attack road-tramp", "kill road-tramp", "a road-tramp", "k road-tramp"} {
+		fresh := killEngine(t, 1, "road-tramp", "road-tramp", "spur")
+		s := NewSink(32)
+		fresh.Subscribe("ch_aaa", s)
+		fresh.SubmitLine(s, line)
+		if err := fresh.Step(); err != nil {
+			t.Fatalf("%q Step: %v", line, err)
+		}
+		got := eventsOf(fresh.log, event.TypeCombatStarted)
+		if len(got) != 1 {
+			t.Errorf("%q → combat.started = %d events, want 1", line, len(got))
+			continue
+		}
+		ev := got[0]
+		ev.At = time.Time{}
+		if !reflect.DeepEqual(ev, clearEv) {
+			t.Errorf("%q event = %+v, want the clear-path event %+v", line, ev, clearEv)
+		}
+		if len(fresh.combat) != 1 {
+			t.Errorf("%q → engagements = %d, want 1", line, len(fresh.combat))
+		}
+		fresh.Unsubscribe(s)
+		s.Close()
 	}
 }

@@ -1194,9 +1194,12 @@ func TestSliceM5ForumUpgrades(t *testing.T) {
 	if !strings.Contains(tracy.Ambient.Lines[0], "lost-post") {
 		t.Errorf("traceroute ambient line = %q, want lost-post notice flavor", tracy.Ambient.Lines[0])
 	}
-	// Tracy's dialogue and schedule are untouched by row 5.
-	if len(tracy.Dialogue) != 1 || tracy.Dialogue[0].Keywords[0] != "commission" {
-		t.Errorf("traceroute dialogue = %+v, want the single commission entry untouched", tracy.Dialogue)
+	// S3a: Tracy's commission reply, byte-exact; keywords/schedule stay.
+	const wantTracyCommission = "Lost label, last seen near The Lost Posts. There's a glitch gremlin in Comment Alley that keeps peeling them off. Bring one back and I'll make it worth your while."
+	if len(tracy.Dialogue) != 1 || len(tracy.Dialogue[0].Keywords) != 2 ||
+		tracy.Dialogue[0].Keywords[0] != "commission" || tracy.Dialogue[0].Keywords[1] != "job" ||
+		tracy.Dialogue[0].Response != wantTracyCommission {
+		t.Errorf("traceroute dialogue = %+v, want single commission/job entry with byte-exact response", tracy.Dialogue)
 	}
 	if len(tracy.Schedule) != 2 || tracy.Schedule[0] != "routing-table" || tracy.Schedule[1] != "next-hop" {
 		t.Errorf("traceroute schedule = %v, want [routing-table next-hop] untouched", tracy.Schedule)
@@ -1326,8 +1329,12 @@ func TestSliceM6MarketUpgrades(t *testing.T) {
 		len(casey.Ambient.Lines) < 2 || len(casey.Ambient.Lines) > 3 {
 		t.Errorf("cage-hand ambient = %+v, want a 2..3 line block inside the rule-9 cadence", casey.Ambient)
 	}
-	if len(casey.Dialogue) != 1 || casey.Dialogue[0].Keywords[0] != "commission" {
-		t.Errorf("cage-hand dialogue = %+v, want the single commission entry untouched", casey.Dialogue)
+	// S3a: Casey's commission reply, byte-exact; keywords/schedule/stats stay.
+	const wantCaseyCommission = "A lag slug has moved into the Back Stall and business is crawling. Clear it out and bring me the meme pin it's sitting on."
+	if len(casey.Dialogue) != 1 || len(casey.Dialogue[0].Keywords) != 2 ||
+		casey.Dialogue[0].Keywords[0] != "commission" || casey.Dialogue[0].Keywords[1] != "job" ||
+		casey.Dialogue[0].Response != wantCaseyCommission {
+		t.Errorf("cage-hand dialogue = %+v, want single commission/job entry with byte-exact response", casey.Dialogue)
 	}
 	if len(casey.Schedule) != 2 || casey.Schedule[0] != "cage-row" || casey.Schedule[1] != "cold-aisle" {
 		t.Errorf("cage-hand schedule = %v, want [cage-row cold-aisle] untouched", casey.Schedule)

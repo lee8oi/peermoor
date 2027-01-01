@@ -6,8 +6,9 @@ import (
 )
 
 // wantHelpListing pins the exact no-argument help output for the
-// slice table: guild order movement, talk, items, combat, self, trade,
-// social; names sorted inside each guild.
+// slice table: guild order movement, talk, items, pests (guild id
+// combat), self, trade, social; names sorted inside each guild; no
+// hidden alias anywhere (clear lists with no parentheses).
 const wantHelpListing = `movement:
   close - close a door in the room
   go (n, s, e, w) - walk through an exit
@@ -28,8 +29,8 @@ items:
   inventory (i, inv) - list what you carry
   put - put <item> in <container>
   use - consume a consumable in your pack
-combat:
-  attack (kill, a) - fight a character in the room
+pests:
+  clear - clear a pest in the room
   flee - leave a fight
 self:
   abandon - abandon an accepted commission
@@ -79,6 +80,14 @@ func TestHelpListsAllGrouped(t *testing.T) {
 	if listed != 42 {
 		t.Errorf("listed %d verbs, want 42 (43 minus hidden pick)", listed)
 	}
+
+	// S1: no hidden alias (attack, kill, a, k) appears anywhere in
+	// the grouped listing — not as an entry, not inside parentheses.
+	for _, bad := range []string{"attack", "kill", "(a)", "(a,", ", a)", "(k)", "(k,", ", k)"} {
+		if strings.Contains(out, bad) {
+			t.Errorf("grouped listing contains hidden alias fragment %q:\n%s", bad, out)
+		}
+	}
 }
 
 // T16 item 4: pick is hidden from the grouped listing but stays a
@@ -109,7 +118,7 @@ func TestHelpHidesPickButKeepsVerb(t *testing.T) {
 
 func TestHelpGuildOrderAndNameOrder(t *testing.T) {
 	out, _ := Default.Help("")
-	guilds := []string{"movement:", "talk:", "items:", "combat:", "self:", "trade:", "social:"}
+	guilds := []string{"movement:", "talk:", "items:", "pests:", "self:", "trade:", "social:"}
 	last := -1
 	for _, g := range guilds {
 		idx := strings.Index(out, g)
@@ -123,12 +132,12 @@ func TestHelpGuildOrderAndNameOrder(t *testing.T) {
 		last = idx
 	}
 
-	// Names sorted inside a guild: go before look, attack before flee.
+	// Names sorted inside a guild: go before look, clear before flee.
 	if strings.Index(out, "  go ") > strings.Index(out, "  look ") {
 		t.Error("movement: go must sort before look")
 	}
-	if strings.Index(out, "  attack ") > strings.Index(out, "  flee ") {
-		t.Error("combat: attack must sort before flee")
+	if strings.Index(out, "  clear ") > strings.Index(out, "  flee ") {
+		t.Error("pests: clear must sort before flee")
 	}
 	if strings.Index(out, "  help ") > strings.Index(out, "  quit ") {
 		t.Error("self: help must sort before quit")
@@ -158,7 +167,13 @@ func TestHelpSingleVerb(t *testing.T) {
 		{"inspect", "examine an item — description and value\nusage: inspect <text>"},
 		{"get", "pick up an item\nusage: get <item>"},
 		{"take", "pick up an item\nusage: get <item>"},
-		{"attack", "fight a character in the room\nusage: attack <target>"},
+		{"clear", "clear a pest in the room\nusage: clear <target>"},
+		// Hidden-alias topics resolve and print the SAME canonical
+		// summary + usage line (S1) — never their own spelling.
+		{"attack", "clear a pest in the room\nusage: clear <target>"},
+		{"kill", "clear a pest in the room\nusage: clear <target>"},
+		{"a", "clear a pest in the room\nusage: clear <target>"},
+		{"k", "clear a pest in the room\nusage: clear <target>"},
 		{"flee", "leave a fight\nusage: flee — the room's first announced exit (north, south, east, west order)"},
 		{"help", "list verbs, or one verb's usage\nusage: help <word>"},
 		{"?", "list verbs, or one verb's usage\nusage: help <word>"},

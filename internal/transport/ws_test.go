@@ -1075,7 +1075,7 @@ func readChips(t *testing.T, state map[string]any) []chip {
 
 // TestWSAffordancesContextRow pins T10 row 1 in a wild room: the
 // arrow exit chip, per-character C9-kind look chips (⚔ hostile, ●
-// npc, @ player), an `attack` chip ONLY for the hostile (never the
+// npc, @ player), a `clear` chip ONLY for the hostile (never the
 // peaceful NPC, never a player), the ▣ ground item, and the pack/me
 // row-2 labels. No `talk`/`more` entries: neither fixture chartype
 // carries dialogue (T10b gates talk on the snapshot's
@@ -1103,7 +1103,7 @@ func TestWSAffordancesContextRow(t *testing.T) {
 		{verb: "go", arg: "south", label: "→ south"},
 		{verb: "look", arg: "a helper", label: "● a helper", kind: "npc"},
 		{verb: "look", arg: "a road-tramp", label: "⚔ a road-tramp", kind: "hostile"},
-		{verb: "attack", arg: "a road-tramp", label: "attack a road-tramp", kind: "hostile"},
+		{verb: "clear", arg: "a road-tramp", label: "clear a road-tramp", kind: "hostile"},
 		{verb: "look", arg: "bob", label: "@ bob", kind: "player"},
 		{verb: "get", arg: "a brass token", label: "▣ a brass token"},
 		{verb: "look", label: "look"},
@@ -1120,7 +1120,7 @@ func TestWSAffordancesContextRow(t *testing.T) {
 // TestWSAffordancesExchangeFeatures pins T10's exchange place
 // features: ▤ broker (sends list) and ▤ glass (sends look glass)
 // alongside the broker's ● look chip — and, because factor is never
-// hostile (hp 0), no attack chip anywhere in the room.
+// hostile (hp 0), no clear chip anywhere in the room.
 func TestWSAffordancesExchangeFeatures(t *testing.T) {
 	w := testWorld()
 	w.Chartypes = []content.Chartype{
@@ -1190,9 +1190,9 @@ func TestWSAffordancesTalkChip(t *testing.T) {
 		{verb: "look", arg: "a quest-giver", label: "● a quest-giver", kind: "npc"},
 		{verb: "talk", arg: "a quest-giver", label: "talk a quest-giver", kind: "npc"},
 		{verb: "look", arg: "a raider", label: "⚔ a raider", kind: "hostile"},
-		{verb: "attack", arg: "a raider", label: "attack a raider", kind: "hostile"},
+		{verb: "clear", arg: "a raider", label: "clear a raider", kind: "hostile"},
 		{verb: "look", arg: "a road-tramp", label: "⚔ a road-tramp", kind: "hostile"},
-		{verb: "attack", arg: "a road-tramp", label: "attack a road-tramp", kind: "hostile"},
+		{verb: "clear", arg: "a road-tramp", label: "clear a road-tramp", kind: "hostile"},
 		{verb: "look", arg: "bob", label: "@ bob", kind: "player"},
 		{verb: "look", label: "look"},
 		{verb: "inventory", label: "pack"},

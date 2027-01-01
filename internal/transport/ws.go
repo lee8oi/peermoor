@@ -1037,7 +1037,7 @@ func (s *Server) mapMsg(charID string) mapMsg {
 // (N,S,E,W, label carrying the C9-style arrow), each other room
 // character with its C9 kind (icon + name, `look <name>`), a
 // `talk <name>` chip right after a dialogue NPC's look chip (T10b),
-// an `attack <name>` chip ONLY where the kind is hostile, each ground
+// a `clear <name>` chip ONLY where the kind is hostile, each ground
 // item (`▣ name`), and an exchange-kind room's place features
 // (`▤ broker` → list, `▤ glass` → look glass) — then the
 // always-available set last, relabelled `pack`/`me` (T10: labels are
@@ -1075,13 +1075,13 @@ func (s *Server) affordances(room string, obs render.Observer) []Affordance {
 					})
 				}
 			}
-			// Attack chips only for hostiles (T10): quest givers and
+			// Clear chips only for hostiles (T10): quest givers and
 			// the broker are never hostile, so the kind criterion
 			// alone gates — players (empty chartype) never qualify.
 			if kind == kindHostile {
 				out = append(out, Affordance{
-					Verb: "attack", Arg: c.Name,
-					Label: "attack " + c.Name, Kind: kind,
+					Verb: "clear", Arg: c.Name,
+					Label: "clear " + c.Name, Kind: kind,
 				})
 			}
 		}
