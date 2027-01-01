@@ -111,15 +111,42 @@ async function main() {
   }
 
   // --- reference images ---
+  // Steer by #room-title before each shot (133): the old fixed 4×north
+  // overshot Forum Square (landed on The Next Corner) and left the wide
+  // shot off The Exchange. Same three output paths; report logic below
+  // untouched.
+  const roomTitle = async () => (await page.textContent("#room-title")).trim();
+  const steer = async (dir, target, cap = 6) => {
+    for (let i = 0; i < cap; i++) {
+      const t = await roomTitle();
+      if (t === target) return t;
+      await send(`go ${dir}`);
+    }
+    const t = await roomTitle();
+    if (t !== target) {
+      throw new Error(`steer ${dir} for "${target}" missed after ${cap} moves (at "${t}")`);
+    }
+    return t;
+  };
+
+  const titles = {};
+  // shot 1: fresh spawn is The Exchange (create.go sets Room "exchange");
+  // no direction to steer, so frame only if the title already matches.
+  titles["theme-390"] = await roomTitle();
+  if (titles["theme-390"] !== "The Exchange") {
+    throw new Error(`shot 1 expected "The Exchange", saw "${titles["theme-390"]}"`);
+  }
   await page.screenshot({ path: path.join(OUT, "theme-390.png") }); // The Exchange, map closed
-  for (let i = 0; i < 4; i++) await send("go north"); // -> Forum Square
+  titles["forum-390"] = await steer("north", "Forum Square"); // 3 norths from The Exchange, stop on match
   await sleep(500);
   await page.screenshot({ path: path.join(OUT, "forum-390.png") });
 
   await page.setViewportSize({ width: 1440, height: 900 });
+  titles["theme-1440"] = await steer("south", "The Exchange"); // back down, cap 6
   await send("look");
   await sleep(500);
   await page.screenshot({ path: path.join(OUT, "theme-1440.png") });
+  console.log("room titles by shot:", JSON.stringify(titles));
 
   report.allPass = Object.values(report.checks).every((c) => c.pass);
   await writeFile(path.join(OUT, "report.json"), JSON.stringify(report, null, 2) + "\n");

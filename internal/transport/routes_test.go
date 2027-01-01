@@ -298,8 +298,10 @@ func TestEmbeddedStyleResponsiveRules(t *testing.T) {
 		"100dvh",          // full-height layout
 		"safe-area-inset", // notches / home bar
 		"prefers-reduced-motion",
-		"72ch",               // desktop transcript line length
-		"overflow-x: hidden", // chips never scroll horizontally
+		"72ch",                             // desktop transcript line length
+		"overflow-x: hidden",               // chips never scroll horizontally
+		"padding: 0.75rem 0.75rem 0.25rem", // transcript bottom trim (133): short-log gap ≤16px
+		"padding: 0.25rem 0.75rem",         // action-row top trim (133): the other half of the gap
 	} {
 		if !strings.Contains(css, marker) {
 			t.Errorf("style.css missing %q", marker)

@@ -254,7 +254,9 @@ body {
   flex-direction: column;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 0.75rem;
+  /* bottom0.25rem (was 0.75): the short-log gap to the chips counts
+     this padding, so the trim keeps last-line→chips ≤ 16px (133). */
+  padding: 0.75rem 0.75rem 0.25rem;
   font-family: var(--font-log);
   -webkit-overflow-scrolling: touch;
 }
@@ -323,7 +325,9 @@ body {
   display: flex;
   flex-direction: column;
   gap: 0.4rem;
-  padding: 0.5rem 0.75rem;
+  /* top 0.25rem (was 0.5): other half of the ≤16px short-log gap
+     trim (133); sides stay 0.75rem. */
+  padding: 0.25rem 0.75rem;
   border-top: 1px solid var(--line);
   background: var(--surface);
   flex: none;
