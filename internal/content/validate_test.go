@@ -161,6 +161,79 @@ func TestValidateRule3References(t *testing.T) {
 	assertHas(t, errs, `chartype "factor": room "gone" must be schedule[0] "phantom"`)
 }
 
+// M5 Item 0 (M6 extended): a room's static `items` placement is a
+// rule-3 reference list — every type must name an existing itemtype,
+// and an `in` target must be a ground placement of the same room's
+// list whose itemtype is a container. A valid list passes with no
+// error; each violation refuses the world at Load.
+func TestValidateRule3RoomItems(t *testing.T) {
+	withContainer := func(w *World) *World {
+		w.Itemtypes = append(w.Itemtypes, Itemtype{
+			ID: "chest", Name: "a chest", Description: "d",
+			Behaviour: "container", Capacity: 2,
+		})
+		return w
+	}
+
+	t.Run("valid itemtype accepted", func(t *testing.T) {
+		w := validWorld()
+		w.Rooms[0].Items = []RoomItem{{Type: "brass-token"}}
+		if errs := Validate(w); len(errs) != 0 {
+			t.Fatalf("valid room items rejected: %v", errs)
+		}
+	})
+
+	t.Run("unknown itemtype refused", func(t *testing.T) {
+		w := validWorld()
+		w.Rooms[0].Items = []RoomItem{{Type: "brass-token"}, {Type: "ghost-label"}}
+		errs := Validate(w)
+		if len(errs) != 1 {
+			t.Fatalf("got %d errors, want 1: %v", len(errs), errs)
+		}
+		assertHas(t, errs, `room "exchange": item "ghost-label" is not an itemtype`)
+	})
+
+	t.Run("container contents accepted", func(t *testing.T) {
+		w := withContainer(validWorld())
+		w.Rooms[0].Items = []RoomItem{{Type: "chest"}, {Type: "brass-token", In: "chest"}}
+		if errs := Validate(w); len(errs) != 0 {
+			t.Fatalf("valid container contents rejected: %v", errs)
+		}
+	})
+
+	t.Run("in target outside the room refused", func(t *testing.T) {
+		w := withContainer(validWorld())
+		w.Rooms[0].Items = []RoomItem{{Type: "brass-token", In: "chest"}}
+		errs := Validate(w)
+		if len(errs) != 1 {
+			t.Fatalf("got %d errors, want 1: %v", len(errs), errs)
+		}
+		assertHas(t, errs, `room "exchange": item "brass-token": in target "chest" is not placed in this room`)
+	})
+
+	t.Run("in target must be a ground placement", func(t *testing.T) {
+		w := withContainer(validWorld())
+		// The only chest entry is itself an in-entry — no ground copy
+		// in this room attaches to.
+		w.Rooms[0].Items = []RoomItem{{Type: "chest", In: "chest"}}
+		errs := Validate(w)
+		if len(errs) != 1 {
+			t.Fatalf("got %d errors, want 1: %v", len(errs), errs)
+		}
+		assertHas(t, errs, `room "exchange": item "chest": in target "chest" is not a ground placement`)
+	})
+
+	t.Run("in target must be a container", func(t *testing.T) {
+		w := validWorld() // brass-token is a plain itemtype
+		w.Rooms[0].Items = []RoomItem{{Type: "brass-token"}, {Type: "brass-token", In: "brass-token"}}
+		errs := Validate(w)
+		if len(errs) != 1 {
+			t.Fatalf("got %d errors, want 1: %v", len(errs), errs)
+		}
+		assertHas(t, errs, `room "exchange": item "brass-token": in target "brass-token" is not a container`)
+	})
+}
+
 func TestValidateRule4Symmetry(t *testing.T) {
 	t.Run("missing reverse", func(t *testing.T) {
 		w := validWorld()

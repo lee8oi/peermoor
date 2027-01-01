@@ -35,16 +35,16 @@ func TestSliceLoad(t *testing.T) {
 	if len(w.Realms) != 1 || w.Realms[0].ID != "peermoor" {
 		t.Errorf("realms = %+v, want exactly realm peermoor", w.Realms)
 	}
-	if len(w.Rooms) != 16 {
-		t.Errorf("len(Rooms) = %d, want 16", len(w.Rooms))
+	if len(w.Rooms) != 19 {
+		t.Errorf("len(Rooms) = %d, want 19", len(w.Rooms))
 	}
-	if len(w.Chartypes) != 9 {
-		t.Errorf("len(Chartypes) = %d, want 9", len(w.Chartypes))
+	if len(w.Chartypes) != 13 {
+		t.Errorf("len(Chartypes) = %d, want 13", len(w.Chartypes))
 	}
-	if len(w.Itemtypes) != 4 {
-		t.Errorf("len(Itemtypes) = %d, want 4", len(w.Itemtypes))
+	if len(w.Itemtypes) != 5 {
+		t.Errorf("len(Itemtypes) = %d, want 5", len(w.Itemtypes))
 	}
-	wantItems := map[string]bool{"brass-token": true, "prefix": true, "jumper": true, "keepalive": true}
+	wantItems := map[string]bool{"brass-token": true, "prefix": true, "jumper": true, "keepalive": true, "toolbox": true}
 	for _, it := range w.Itemtypes {
 		if !wantItems[it.ID] {
 			t.Errorf("unexpected itemtype %q", it.ID)
@@ -78,6 +78,8 @@ func TestSliceLoad(t *testing.T) {
 		"factor": true, "road-tramp": true, "toll-taker": true,
 		"traceroute": true, "stray-ping": true, "flapper": true,
 		"cage-hand": true, "loose-patch": true, "hot-aisle-crawler": true,
+		"mo-moderator": true, "notification-gnat": true, // M5 area 5
+		"dex-creator": true, "clickbait-crab": true, // M6 area 6
 	}
 	for _, c := range w.Chartypes {
 		if !wantChartypes[c.ID] {
@@ -99,9 +101,13 @@ func TestSliceGridCoords(t *testing.T) {
 		// area 5 (§1.8)
 		"routing-table": {0, 3}, "next-hop": {0, 4},
 		"blackhole": {0, 5}, "leak": {-1, 3},
+		// M5 area 5 additions (2026-12-31)
+		"thread-garden": {-1, 4}, "lost-property-corner": {-2, 3},
 		// area 6 (§1.9, area6-steps)
 		"patch-panel": {3, 2}, "cage-row": {4, 2},
 		"cold-aisle": {4, 3}, "rack": {4, 4}, "pdu": {4, 1},
+		// M6 area 6 addition (2026-12-31): east of The Meme Market
+		"sticker-wall": {5, 2},
 	}
 	if len(w.Rooms) != len(want) {
 		t.Fatalf("len(Rooms) = %d, want %d", len(w.Rooms), len(want))
@@ -282,6 +288,10 @@ func TestSliceNumbers(t *testing.T) {
 		"cage-hand":         {hp: 0, damage: 0, xp: 0, aggressive: false},  // C8: giver never fights, keys dropped
 		"loose-patch":       {hp: 12, damage: 3, xp: 5, aggressive: false}, // C8: the old cage-hand stats, accept's xp 5
 		"hot-aisle-crawler": {hp: 20, damage: 5, xp: 18, aggressive: true},
+		"mo-moderator":      {hp: 0, damage: 0, xp: 0, aggressive: false},  // M5: townsfolk, hp 0 / damage 0
+		"notification-gnat": {hp: 8, damage: 2, xp: 5, aggressive: false},  // M5: tier-1 gnat, respawn 30
+		"dex-creator":       {hp: 0, damage: 0, xp: 0, aggressive: false},  // M6: townsfolk, hp 0 / damage 0
+		"clickbait-crab":    {hp: 18, damage: 5, xp: 16, aggressive: true}, // M6: flapper's tier-2 numbers
 	}
 	for id, n := range want {
 		c, ok := charts[id]
@@ -293,17 +303,52 @@ func TestSliceNumbers(t *testing.T) {
 				id, c.HP, c.Damage, c.XP, n.hp, n.damage, n.xp)
 		}
 		if c.Aggressive != n.aggressive {
-			t.Errorf("chartype %q: aggressive = %v, want %v (the flapper and the hot-aisle crawler are the aggressive charts)",
+			t.Errorf("chartype %q: aggressive = %v, want %v (the flapper, the hot-aisle crawler and the clickbait crab are the aggressive charts)",
 				id, c.Aggressive, n.aggressive)
 		}
 	}
 
-	// C8: the two grinding mobs ship one-line on-theme descriptions
-	// that fight — the exact strings, and never the givers' refusal
-	// line.
+	// Theme-wave renames: byte-exact display names and descriptions
+	// for every chart (M2). The two givers and the broker keep the
+	// "Does not fight" line; no killable chart may carry it.
+	wantNames := map[string]string{
+		"factor":            "the broker",
+		"road-tramp":        "a spam blob",
+		"toll-taker":        "a reply troll",
+		"traceroute":        "Tracy, the route runner",
+		"stray-ping":        "a pop-up pest",
+		"flapper":           "a glitch gremlin",
+		"cage-hand":         "Casey, the stall keeper",
+		"loose-patch":       "a tangled cable",
+		"hot-aisle-crawler": "a lag slug",
+		"mo-moderator":      "Mo, the moderator",   // M5 (R1: <Name>, the <job>)
+		"notification-gnat": "a notification gnat", // M5 (R3: article + creature noun)
+		"dex-creator":       "Dex, the creator",    // M6 (R1: <Name>, the <job>)
+		"clickbait-crab":    "a clickbait crab",    // M6 (R3: article + creature noun)
+	}
+	for id, wantName := range wantNames {
+		c, ok := charts[id]
+		if !ok {
+			t.Fatalf("chartype %q missing", id)
+		}
+		if c.Name != wantName {
+			t.Errorf("chartype %q: name = %q, want byte-exact %q", id, c.Name, wantName)
+		}
+	}
 	wantDescriptions := map[string]string{
-		"stray-ping":  "A stray ping loose on the routing path. Snaps back when struck.",
-		"loose-patch": "A loose patch cable trailing across the Cage Row. Lashes back when disturbed.",
+		"factor":            "The Exchange's broker. Buys brass tags. Does not fight.",
+		"road-tramp":        "A spam blob loitering at the end of The Cul-de-sac.",
+		"toll-taker":        "A reply troll hanging around The Roadworks. Drops a brass tag.",
+		"traceroute":        "Tracy, the route runner. Patrols Forum Square and The Next Corner. Does not fight.",
+		"stray-ping":        "A pop-up pest bouncing loose in Forum Square. Snaps back when struck.",
+		"flapper":           "A glitch gremlin flickering in and out of Comment Alley. Drops a lost label.",
+		"cage-hand":         "Casey, the stall keeper. Patrols The Meme Market and The Quiet Aisle. Does not fight.",
+		"loose-patch":       "A tangled cable trailing across The Meme Market. Lashes back when disturbed.",
+		"hot-aisle-crawler": "A lag slug oozing along the back of the stalls. Holds The Back Stall. Drops a meme pin.",
+		"mo-moderator":      "Mo, the moderator. Keeps Forum Square's threads civil. Does not fight.",
+		"notification-gnat": "A notification gnat zipping around The Next Corner with one tiny red badge it cannot wait to show you.",
+		"dex-creator":       "Dex, the creator. Keeps the stall displays fresh between builds. Does not fight.",
+		"clickbait-crab":    "A clickbait crab scuttling along the wall, one claw raised, forever about to show you what happened next.",
 	}
 	for id, wantDesc := range wantDescriptions {
 		c, ok := charts[id]
@@ -313,14 +358,24 @@ func TestSliceNumbers(t *testing.T) {
 		if c.Description != wantDesc {
 			t.Errorf("chartype %q: description = %q, want %q", id, c.Description, wantDesc)
 		}
-		if strings.Contains(c.Description, "Does not fight") {
-			t.Errorf("chartype %q: description carries the giver's \"Does not fight\" line", id)
+	}
+	// Killable charts (hp>0 or damage>0 or aggressive) never carry the
+	// givers' refusal line; the two givers and the broker do.
+	for id, c := range charts {
+		if (c.HP > 0 || c.Damage > 0 || c.Aggressive) &&
+			strings.Contains(c.Description, "Does not fight") {
+			t.Errorf("chartype %q: killable description carries \"Does not fight\"", id)
+		}
+	}
+	for _, id := range []string{"factor", "traceroute", "cage-hand"} {
+		if !strings.Contains(charts[id].Description, "Does not fight") {
+			t.Errorf("chartype %q: peaceful chart must keep \"Does not fight\"", id)
 		}
 	}
 
 	// Schedule: the stationary charts carry none; the traceroute, the
 	// stray ping and the cage hand patrol their §1.8 / §1.9 pairs.
-	for _, id := range []string{"factor", "road-tramp", "toll-taker", "flapper", "loose-patch", "hot-aisle-crawler"} {
+	for _, id := range []string{"factor", "road-tramp", "toll-taker", "flapper", "loose-patch", "hot-aisle-crawler", "mo-moderator", "notification-gnat", "dex-creator", "clickbait-crab"} {
 		if c, ok := charts[id]; !ok {
 			t.Fatalf("chartype %q missing", id)
 		} else if len(c.Schedule) != 0 {
@@ -341,7 +396,7 @@ func TestSliceNumbers(t *testing.T) {
 		}
 	}
 
-	wantItemValues := map[string]int{"brass-token": 5, "prefix": 8, "jumper": 10, "keepalive": 5}
+	wantItemValues := map[string]int{"brass-token": 5, "prefix": 8, "jumper": 10, "keepalive": 5, "toolbox": 0}
 	if len(w.Itemtypes) != len(wantItemValues) {
 		t.Fatalf("itemtypes = %+v, want %d wares", w.Itemtypes, len(wantItemValues))
 	}
@@ -416,10 +471,11 @@ func TestSliceNumbers(t *testing.T) {
 			t.Errorf("%s: \"aggressive\" key missing from JSON", id)
 		} else {
 			var v bool
+			wantAgg := id == "flapper" || id == "hot-aisle-crawler" || id == "clickbait-crab"
 			if err := json.Unmarshal(agg, &v); err != nil {
 				t.Errorf("%s: aggressive decode: %v", id, err)
-			} else if v != (id == "flapper" || id == "hot-aisle-crawler") {
-				t.Errorf("%s: aggressive = %v, want %v in raw JSON", id, v, id == "flapper" || id == "hot-aisle-crawler")
+			} else if v != wantAgg {
+				t.Errorf("%s: aggressive = %v, want %v in raw JSON", id, v, wantAgg)
 			}
 		}
 		drops, hasDrops := entry["drops"]
@@ -490,6 +546,10 @@ func TestSliceChartypePlacement(t *testing.T) {
 		"cage-hand":         {room: "cage-row", respawn: 0},  // C8: giver — no respawn key (patrol schedule stays)
 		"loose-patch":       {room: "cage-row", respawn: 60}, // C8: single room, no schedule
 		"hot-aisle-crawler": {room: "rack", respawn: 60},
+		"mo-moderator":      {room: "routing-table", respawn: 0}, // M5: townsfolk — no respawn key
+		"notification-gnat": {room: "next-hop", respawn: 30},     // M5: quick respawn per the brief
+		"dex-creator":       {room: "cage-row", respawn: 0},      // M6: townsfolk — no respawn key
+		"clickbait-crab":    {room: "sticker-wall", respawn: 60}, // M6: home of the new room (brief's either/or)
 	}
 	for id, exp := range want {
 		c, ok := byID[id]
@@ -505,8 +565,8 @@ func TestSliceChartypePlacement(t *testing.T) {
 	}
 
 	// Authored shape: factor carries no respawn key; every placed mob
-	// carries respawn 60; only the three patrollers carry schedule
-	// (§1.7, §1.8, §1.9).
+	// carries respawn 60 (the M5 gnat carries 30); only the three
+	// patrollers carry schedule (§1.7, §1.8, §1.9).
 	raw := readJSONArray(t, filepath.Join(contentDir, "chartypes.json"))
 	wantSchedules := map[string]bool{"traceroute": true, "stray-ping": true, "cage-hand": true}
 	for _, entry := range raw {
@@ -524,7 +584,11 @@ func TestSliceChartypePlacement(t *testing.T) {
 			if hasRespawn {
 				t.Errorf("%s: \"respawn\" key present, must be absent (giver never fights)", id)
 			}
-		case "road-tramp", "toll-taker", "stray-ping", "flapper", "loose-patch", "hot-aisle-crawler":
+		case "mo-moderator", "dex-creator": // M5/M6 townsfolk, hp 0 — no respawn key
+			if hasRespawn {
+				t.Errorf("%s: \"respawn\" key present, must be absent (townsfolk)", id)
+			}
+		case "road-tramp", "toll-taker", "stray-ping", "flapper", "loose-patch", "hot-aisle-crawler", "notification-gnat", "clickbait-crab":
 			if !hasRespawn {
 				t.Errorf("%s: \"respawn\" key missing", id)
 			}
@@ -653,26 +717,55 @@ func TestLoadExitStateDefaultsToAnnounced(t *testing.T) {
 	}
 }
 
-// A5.8 owner pick ("adopt as listed", output section 2026-12-29):
-// the shipped slice stays ambient-silent everywhere, and dialogue
-// ships only where the adopted row named it — the quest giver
-// (A5.9 landed traceroute dialogue as the D5 accept channel). The
-// exemption is data-derived, not hardcoded: a chartype may carry
-// dialogue only if some quest in the shipped quests.json declares it
-// as giver. D5 §7.5 rule 9's "slice is silent" wording amendment
-// rides A5.10 — the owner pick is the current authority.
+// Voice surface, pinned as sets (A5.8's "slice is silent" pick,
+// amended by M5's area-5 upgrade 2026-12-31): ambient ships on
+// exactly the two forum-district voices — Mo (the new moderator) and
+// Tracy (the lost-post notice line, row 5) — and dialogue ships on
+// the quest givers (the D5 accept channel) plus Mo (row 3's
+// keywords). Every other chart stays voiceless. The dialogue rule
+// stays data-derived: givers come from quests.json, Mo from the
+// explicit allow-list below.
 func TestSliceChartypesSilent(t *testing.T) {
 	w := loadWorld(t)
 	givers := make(map[string]bool, len(w.Quests))
 	for _, q := range w.Quests {
 		givers[q.Giver] = true
 	}
+	wantAmbient := map[string]bool{"traceroute": true, "mo-moderator": true, "cage-hand": true, "dex-creator": true} // +M6 rows 3/5
+	wantDialogue := map[string]bool{"mo-moderator": true, "dex-creator": true}                                       // plus every giver, derived; +M6 row 3
+	gotAmbient := map[string]bool{}
+	gotDialogue := map[string]bool{}
 	for _, c := range w.Chartypes {
 		if c.Ambient != nil {
-			t.Errorf("chartype %q ships an ambient block", c.ID)
+			gotAmbient[c.ID] = true
 		}
-		if c.Dialogue != nil && !givers[c.ID] {
-			t.Errorf("chartype %q ships dialogue but is not a quest giver", c.ID)
+		if c.Dialogue != nil {
+			gotDialogue[c.ID] = true
+		}
+	}
+	for id := range gotAmbient {
+		if !wantAmbient[id] {
+			t.Errorf("chartype %q ships an ambient block outside the M5 allow-list", id)
+		}
+	}
+	for id := range wantAmbient {
+		if !gotAmbient[id] {
+			t.Errorf("chartype %q: ambient block missing", id)
+		}
+	}
+	for id := range gotDialogue {
+		if !givers[id] && !wantDialogue[id] {
+			t.Errorf("chartype %q ships dialogue but is neither a quest giver nor on the allow-list", id)
+		}
+	}
+	for id := range wantDialogue {
+		if !gotDialogue[id] {
+			t.Errorf("chartype %q: dialogue missing", id)
+		}
+	}
+	for _, c := range w.Chartypes {
+		if givers[c.ID] && c.Dialogue == nil {
+			t.Errorf("chartype %q: giver ships no dialogue (D5 accept channel)", c.ID)
 		}
 	}
 }
@@ -691,6 +784,14 @@ func TestSliceNoConsumable(t *testing.T) {
 			if it.ID != "keepalive" {
 				t.Errorf("itemtype %q ships behaviour fields but is not the slice's one consumable (behaviour %q, effect %q, amount %d, charges %d)",
 					it.ID, it.Behaviour, it.Effect, it.Amount, it.Charges)
+			}
+			continue
+		}
+		if it.Behaviour == "container" {
+			// M6 row 4: the shipped container (the toolbox) is not
+			// usable — it only holds. Capacity ≥ 1 is rule 10's.
+			if it.Capacity < 1 {
+				t.Errorf("itemtype %q: container capacity %d, want ≥ 1", it.ID, it.Capacity)
 			}
 			continue
 		}
@@ -716,22 +817,45 @@ func TestSliceNoConsumable(t *testing.T) {
 	if ka == nil {
 		t.Fatal("keepalive itemtype missing")
 	}
-	if ka.Name != "a keepalive" || ka.Behaviour != "consumable" ||
+	if ka.Name != "a cookie" || ka.Behaviour != "consumable" ||
 		ka.Effect != "hp" || ka.Amount != 10 || ka.Value != 5 || ka.Price != 10 ||
 		!ka.Stackable {
-		t.Errorf("keepalive = %+v, want name a keepalive, consumable/hp amount 10, value 5, price 10, stackable true", ka)
+		t.Errorf("keepalive = %+v, want name a cookie, consumable/hp amount 10, value 5, price 10, stackable true", ka)
 	}
 }
 
-// D7a §7.2: no shipped exit carries a door — the verbs refuse on the
-// slice and door.changed never fires.
-func TestSliceNoDoors(t *testing.T) {
+// D7a §7.2 door pin (M5 row 4, 2026-12-31): the shipped slice
+// carries exactly ONE door pair — Comment Alley's loose panel into
+// Lost Property Corner, both sides named "loose panel" with no key —
+// and every other exit stays doorless (the verbs answer You see no
+// such thing everywhere else, and door.changed fires only on that
+// link).
+func TestSliceDoors(t *testing.T) {
 	w := loadWorld(t)
+	want := map[string]Direction{"leak": West, "lost-property-corner": East}
+	found := map[string]bool{}
 	for _, rm := range w.Rooms {
 		for _, x := range rm.Exits {
-			if x.Door != nil {
-				t.Errorf("room %q exit %q ships a door", rm.ID, x.Direction)
+			if x.Door == nil {
+				continue
 			}
+			wantDir, ok := want[rm.ID]
+			if !ok || x.Direction != wantDir {
+				t.Errorf("room %q exit %q ships an unexpected door", rm.ID, x.Direction)
+				continue
+			}
+			if x.Door.Name != "loose panel" {
+				t.Errorf("room %q exit %q: door name = %q, want byte-exact %q", rm.ID, x.Direction, x.Door.Name, "loose panel")
+			}
+			if x.Door.Key != "" {
+				t.Errorf("room %q exit %q: door key = %q, want none (not lockable)", rm.ID, x.Direction, x.Door.Key)
+			}
+			found[rm.ID] = true
+		}
+	}
+	for id := range want {
+		if !found[id] {
+			t.Errorf("room %q: the loose panel door is missing", id)
 		}
 	}
 }
@@ -811,10 +935,11 @@ func TestValidateChannelPins(t *testing.T) {
 }
 
 // A5.8 owner pick ("adopt as listed", output section 2026-12-29) +
-// A6.9 ledger (design/peermoor/areas/area6-steps.md): the shipped
-// slice carries exactly the two adopted exercise-quests rows —
-// trace-the-route (A5.8/A5.9) and clear-the-rack (A6.9) — in content
-// order, each pinned full-row (id, giver, three steps kind+target in
+// A6.9 ledger (design/peermoor/areas/area6-steps.md) + M5 row 6
+// (2026-12-31): the shipped slice carries exactly the two adopted
+// exercise-quests rows — trace-the-route (A5.8/A5.9, now with the
+// appended talk-to-Mo step) and clear-the-rack (A6.9) — in content
+// order, each pinned full-row (id, giver, steps kind+target in
 // order, reward marks, repeatable false). This is the conscious
 // update 078's flag anticipated when the second row landed: a pin
 // evolution, not a loosening. Content order matters (D5 derives
@@ -835,6 +960,7 @@ func TestSliceQuestsAdopted(t *testing.T) {
 				{Kind: StepGoto, Target: "blackhole"},
 				{Kind: StepKill, Target: "flapper"},
 				{Kind: StepAcquire, Target: "prefix"},
+				{Kind: StepTalk, Target: "mo-moderator"}, // M5 row 6: talk to Mo completes
 			},
 			marks: 20,
 		},
@@ -844,6 +970,7 @@ func TestSliceQuestsAdopted(t *testing.T) {
 				{Kind: StepGoto, Target: "cold-aisle"},
 				{Kind: StepKill, Target: "hot-aisle-crawler"},
 				{Kind: StepAcquire, Target: "jumper"},
+				{Kind: StepTalk, Target: "cage-hand"}, // M6 row 6: talk to Casey completes
 			},
 			marks: 20,
 		},
@@ -872,6 +999,341 @@ func TestSliceQuestsAdopted(t *testing.T) {
 		if q.Repeatable {
 			t.Errorf("quest[%d] (%s) repeatable = true, want false", i, q.ID)
 		}
+	}
+}
+
+// M3 theme-wave renames: byte-exact display names and descriptions for
+// every itemtype, the two quest names, and the realm blurb. Ids, values
+// and prices ride the same table (wantItemValues / TestSliceNoConsumable
+// pin them; the offer/sell lines in cmd/peermoor/slice_test.go pin
+// prices end-to-end) and stay byte-unchanged from the pre-rename
+// content.
+func TestSliceThemeWaveRenamesM3(t *testing.T) {
+	w := loadWorld(t)
+
+	wantItems := map[string]struct{ name, desc string }{
+		"brass-token": {"a brass tag", "A small brass tag from The Roadworks. The broker buys it."},
+		"prefix":      {"a lost label", "A label peeled off a lost post in Comment Alley. The broker buys it."},
+		"jumper":      {"a meme pin", "A pin shaped like a very old joke, dropped by the lag slug."},
+		"keepalive":   {"a cookie", "A cookie that restores 10 HP. The broker sells it."},
+		"toolbox":     {"a toolbox", "A dented steel toolbox with a proud dent in the lid. It holds things, which is rather the point."}, // M6 row 4: no value → off the broker board
+	}
+	wantPrices := map[string]int{"brass-token": 0, "prefix": 16, "jumper": 20, "keepalive": 10, "toolbox": 0}
+	if len(w.Itemtypes) != len(wantItems) {
+		t.Fatalf("itemtypes = %+v, want %d wares", w.Itemtypes, len(wantItems))
+	}
+	for _, it := range w.Itemtypes {
+		exp, ok := wantItems[it.ID]
+		if !ok {
+			t.Errorf("unexpected itemtype %q", it.ID)
+			continue
+		}
+		if it.Name != exp.name {
+			t.Errorf("itemtype %q: name = %q, want byte-exact %q", it.ID, it.Name, exp.name)
+		}
+		if it.Description != exp.desc {
+			t.Errorf("itemtype %q: description = %q, want byte-exact %q", it.ID, it.Description, exp.desc)
+		}
+		if it.Price != wantPrices[it.ID] {
+			t.Errorf("itemtype %q: price = %d, want %d", it.ID, it.Price, wantPrices[it.ID])
+		}
+	}
+
+	wantQuests := map[string]string{
+		"trace-the-route": "Find the Lost Label",
+		"clear-the-rack":  "Clear the Back Stall",
+	}
+	if len(w.Quests) != len(wantQuests) {
+		t.Fatalf("quests = %+v, want %d rows", w.Quests, len(wantQuests))
+	}
+	for _, q := range w.Quests {
+		want, ok := wantQuests[q.ID]
+		if !ok {
+			t.Errorf("unexpected quest %q", q.ID)
+			continue
+		}
+		if q.Name != want {
+			t.Errorf("quest %q: name = %q, want byte-exact %q", q.ID, q.Name, want)
+		}
+	}
+
+	if len(w.Realms) != 1 {
+		t.Fatalf("realms = %+v, want exactly one", w.Realms)
+	}
+	r := w.Realms[0]
+	if r.ID != "peermoor" || r.Name != "Peermoor" {
+		t.Errorf("realm = id %q name %q, want peermoor / Peermoor", r.ID, r.Name)
+	}
+	const wantBlurb = "A cozy little town built out of the internet, gathered around The Exchange and the Town Gate."
+	if r.Blurb != wantBlurb {
+		t.Errorf("realm blurb = %q, want byte-exact %q", r.Blurb, wantBlurb)
+	}
+}
+
+// M5 area-5 upgrade (2026-12-31): the forum-district rows that are
+// not already pinned elsewhere — the three `look` extras (board
+// byte-pinned by the task, sign/pile authored here), the two new
+// rooms' names/descriptions and their exit wiring, the Item 0 ground
+// placement on Lost Property Corner, and the Mo/Tracy voice shapes
+// (row 3 dialogue + moved-stamp ambient, row 5's single lost-post
+// line).
+func TestSliceM5ForumUpgrades(t *testing.T) {
+	w := loadWorld(t)
+	rooms := roomIndex(w)
+
+	// Row 1: Forum Square's board keyword, byte-exact.
+	const wantBoard = "Threads pinned on top, arguments further down, and a note from Mo asking everyone to be nice."
+	if got := rooms["routing-table"].Extra["board"]; got != wantBoard {
+		t.Errorf("routing-table extra board = %q, want byte-exact %q", got, wantBoard)
+	}
+
+	// Row 8: the sign and pile keywords, byte-pinned as authored.
+	const wantSign = "The sign reads: you are here — comfortably, and with excellent bench access."
+	if got := rooms["next-hop"].Extra["sign"]; got != wantSign {
+		t.Errorf("next-hop extra sign = %q, want byte-exact %q", got, wantSign)
+	}
+	const wantPile = "A drift of lost posts, still warm from the keyboard, each one certain it was about to be famous."
+	if got := rooms["blackhole"].Extra["pile"]; got != wantPile {
+		t.Errorf("blackhole extra pile = %q, want byte-exact %q", got, wantPile)
+	}
+
+	// Row 2: The Thread Garden, north of Comment Alley (one new exit
+	// from leak; the reverse rides the garden's south exit).
+	tg, ok := rooms["thread-garden"]
+	if !ok {
+		t.Fatal("room thread-garden missing")
+	}
+	if tg.Name != "The Thread Garden" {
+		t.Errorf("thread-garden name = %q, want byte-exact %q", tg.Name, "The Thread Garden")
+	}
+	const wantGardenDesc = "Old threads grow here like hedges, pruned by nobody and quoted by everybody. Comment Alley lies south."
+	if tg.Description != wantGardenDesc {
+		t.Errorf("thread-garden description = %q, want byte-exact %q", tg.Description, wantGardenDesc)
+	}
+	if !hasExit(rooms["leak"], North, "thread-garden") || !hasExit(tg, South, "leak") {
+		t.Errorf("thread-garden wiring: leak north → garden and garden south → leak must both stand")
+	}
+
+	// Row 4: Lost Property Corner — the one seeded item and its
+	// door pair (the door names pin in TestSliceDoors).
+	lpc, ok := rooms["lost-property-corner"]
+	if !ok {
+		t.Fatal("room lost-property-corner missing")
+	}
+	if lpc.Name != "Lost Property Corner" {
+		t.Errorf("lost-property-corner name = %q, want byte-exact %q", lpc.Name, "Lost Property Corner")
+	}
+	const wantCornerDesc = "A small corner where things that fell off their posts wait patiently to be claimed. Comment Alley lies east."
+	if lpc.Description != wantCornerDesc {
+		t.Errorf("lost-property-corner description = %q, want byte-exact %q", lpc.Description, wantCornerDesc)
+	}
+	if len(lpc.Items) != 1 || lpc.Items[0].Type != "prefix" || lpc.Items[0].In != "" {
+		t.Errorf("lost-property-corner items = %+v, want exactly [{prefix}] (the lost label, Item 0 object form)", lpc.Items)
+	}
+	if !hasExit(rooms["leak"], West, "lost-property-corner") || !hasExit(lpc, East, "leak") {
+		t.Errorf("lost-property-corner wiring: leak west → corner and corner east → leak must both stand")
+	}
+	// M5's two placement rooms only: Lost Property Corner (the label)
+	// and — since M6 row 4 — The Power Closet (the toolbox + cookie).
+	for _, rm := range w.Rooms {
+		if rm.ID != "lost-property-corner" && rm.ID != "pdu" && len(rm.Items) != 0 {
+			t.Errorf("room %q: items = %+v, only Lost Property Corner and The Power Closet place items", rm.ID, rm.Items)
+		}
+	}
+
+	// Rows 3 + 5: the two voice blocks.
+	charts := make(map[string]Chartype, len(w.Chartypes))
+	for _, c := range w.Chartypes {
+		charts[c.ID] = c
+	}
+	mo, ok := charts["mo-moderator"]
+	if !ok {
+		t.Fatal("chartype mo-moderator missing")
+	}
+	if mo.Ambient == nil || mo.Ambient.Every < 100 || mo.Ambient.Every > 14400 ||
+		len(mo.Ambient.Lines) < 2 || len(mo.Ambient.Lines) > 4 {
+		t.Fatalf("mo-moderator ambient = %+v, want a 2..4 line block inside the rule-9 cadence", mo.Ambient)
+	}
+	moved := false
+	for _, ln := range mo.Ambient.Lines {
+		if strings.Contains(ln, `"moved"`) {
+			moved = true
+		}
+	}
+	if !moved {
+		t.Errorf("mo-moderator ambient = %v, want the thread-stamped \"moved\" flavor line", mo.Ambient.Lines)
+	}
+	if len(mo.Dialogue) < 2 || len(mo.Dialogue) > 4 {
+		t.Fatalf("mo-moderator dialogue = %d entries, want 2..4", len(mo.Dialogue))
+	}
+	wantMoKeys := [][]string{{"nice"}, {"thread", "threads"}, {"moderate", "moderation", "mod"}}
+	if len(mo.Dialogue) != len(wantMoKeys) {
+		t.Errorf("mo-moderator dialogue = %d entries, want %d", len(mo.Dialogue), len(wantMoKeys))
+	} else {
+		for i, want := range wantMoKeys {
+			got := mo.Dialogue[i].Keywords
+			if len(got) != len(want) {
+				t.Errorf("mo dialogue[%d] keywords = %v, want %v", i, got, want)
+				continue
+			}
+			for j := range want {
+				if got[j] != want[j] {
+					t.Errorf("mo dialogue[%d] keywords = %v, want %v (order pinned)", i, got, want)
+					break
+				}
+			}
+		}
+	}
+	tracy, ok := charts["traceroute"]
+	if !ok {
+		t.Fatal("chartype traceroute missing")
+	}
+	if tracy.Ambient == nil || len(tracy.Ambient.Lines) != 1 {
+		t.Fatalf("traceroute ambient = %+v, want exactly one line (row 5)", tracy.Ambient)
+	}
+	if !strings.Contains(tracy.Ambient.Lines[0], "lost-post") {
+		t.Errorf("traceroute ambient line = %q, want lost-post notice flavor", tracy.Ambient.Lines[0])
+	}
+	// Tracy's dialogue and schedule are untouched by row 5.
+	if len(tracy.Dialogue) != 1 || tracy.Dialogue[0].Keywords[0] != "commission" {
+		t.Errorf("traceroute dialogue = %+v, want the single commission entry untouched", tracy.Dialogue)
+	}
+	if len(tracy.Schedule) != 2 || tracy.Schedule[0] != "routing-table" || tracy.Schedule[1] != "next-hop" {
+		t.Errorf("traceroute schedule = %v, want [routing-table next-hop] untouched", tracy.Schedule)
+	}
+}
+
+// M6 area-6 upgrade (2026-12-31): the market-district rows that are
+// not already pinned elsewhere — the three `look` extras (bunting
+// byte-pinned by the task), the sticker-wall room's name/description
+// and its one-new-exit wiring, the Power Closet's container placement
+// (M6 Item 0 shape (a)), the toolbox's off-broker shape, the two new
+// charts' stats/placement/voice, and Casey's ambient block with her
+// dialogue/schedule/stats untouched. The appended talk step rides
+// TestSliceQuestsAdopted; the counts ride TestSliceLoad.
+func TestSliceM6MarketUpgrades(t *testing.T) {
+	w := loadWorld(t)
+	rooms := roomIndex(w)
+
+	// Row 1: Market Gate's bunting keyword, byte-exact.
+	const wantBunting = "Rows of little flags, each one a reaction face."
+	if got := rooms["patch-panel"].Extra["bunting"]; got != wantBunting {
+		t.Errorf("patch-panel extra bunting = %q, want byte-exact %q", got, wantBunting)
+	}
+
+	// Row 8: the stalls and chargers keywords, byte-pinned as authored
+	// (the chosen reading: stalls belong to The Meme Market, chargers
+	// to The Power Closet).
+	const wantStalls = "A row of canvas awnings and hand-lettered signs, with a chalkboard where today's joke gets one last polish."
+	if got := rooms["cage-row"].Extra["stalls"]; got != wantStalls {
+		t.Errorf("cage-row extra stalls = %q, want byte-exact %q", got, wantStalls)
+	}
+	const wantChargers = "Rows of chargers bolted to the wall in colours nobody would pick, each socket labelled in careful handwriting — and one that has never been used by anybody."
+	if got := rooms["pdu"].Extra["chargers"]; got != wantChargers {
+		t.Errorf("pdu extra chargers = %q, want byte-exact %q", got, wantChargers)
+	}
+
+	// Row 2: The Sticker Wall — the one new room, east of The Meme
+	// Market, with the single new exit link on the existing room and
+	// its reverse.
+	sw, ok := rooms["sticker-wall"]
+	if !ok {
+		t.Fatal("room sticker-wall missing")
+	}
+	if sw.Name != "The Sticker Wall" {
+		t.Errorf("sticker-wall name = %q, want byte-exact %q", sw.Name, "The Sticker Wall")
+	}
+	const wantWallDesc = "A wall layered thick with stickers people left behind — punchlines, tiny logos and one extremely pleased frog. The Meme Market lies west."
+	if sw.Description != wantWallDesc {
+		t.Errorf("sticker-wall description = %q, want byte-exact %q", sw.Description, wantWallDesc)
+	}
+	if !hasExit(rooms["cage-row"], East, "sticker-wall") || !hasExit(sw, West, "cage-row") {
+		t.Errorf("sticker-wall wiring: cage-row east → wall and wall west → cage-row must both stand")
+	}
+	if len(rooms["cage-row"].Exits) != 4 {
+		t.Errorf("cage-row exits = %d, want 4 (its three plus the one new link)", len(rooms["cage-row"].Exits))
+	}
+	const wantCageDesc = "A row of stalls selling jokes, stickers and reaction pictures. Casey's patch. Market Gate lies west. The Quiet Aisle lies north. The Power Closet lies south. The Sticker Wall lies east."
+	if rooms["cage-row"].Description != wantCageDesc {
+		t.Errorf("cage-row description = %q, want byte-exact %q", rooms["cage-row"].Description, wantCageDesc)
+	}
+
+	// Row 4: The Power Closet's container placement (M6 Item 0 shape
+	// (a): the toolbox on the ground, the cookie inside it) and the
+	// toolbox's off-broker shape (value 0 → neither board line).
+	pduItems := rooms["pdu"].Items
+	if len(pduItems) != 2 || pduItems[0].Type != "toolbox" || pduItems[0].In != "" ||
+		pduItems[1].Type != "keepalive" || pduItems[1].In != "toolbox" {
+		t.Errorf("pdu items = %+v, want exactly [{toolbox} {keepalive in toolbox}]", pduItems)
+	}
+	var toolbox *Itemtype
+	for i := range w.Itemtypes {
+		if w.Itemtypes[i].ID == "toolbox" {
+			toolbox = &w.Itemtypes[i]
+		}
+	}
+	if toolbox == nil {
+		t.Fatal("toolbox itemtype missing")
+	}
+	if toolbox.Behaviour != "container" || toolbox.Capacity < 1 || toolbox.Value != 0 || toolbox.Price != 0 || toolbox.Stackable {
+		t.Errorf("toolbox = %+v, want a capacity ≥ 1 container with no value/price and no stack flag", *toolbox)
+	}
+
+	charts := make(map[string]Chartype, len(w.Chartypes))
+	for _, c := range w.Chartypes {
+		charts[c.ID] = c
+	}
+
+	// Row 3: Dex, the creator — R1 townsfolk at the market, voice
+	// blocks inside the rule-9 caps.
+	dex, ok := charts["dex-creator"]
+	if !ok {
+		t.Fatal("chartype dex-creator missing")
+	}
+	if dex.Name != "Dex, the creator" || dex.Room != "cage-row" ||
+		dex.HP != 0 || dex.Damage != 0 || dex.XP != 0 || dex.Respawn != 0 || dex.Aggressive {
+		t.Errorf("dex-creator = %+v, want R1 townsfolk home cage-row, hp/damage/xp/respawn 0, non-aggressive", dex)
+	}
+	if len(dex.Dialogue) < 2 || len(dex.Dialogue) > 4 {
+		t.Errorf("dex-creator dialogue = %d entries, want 2..4", len(dex.Dialogue))
+	}
+	if dex.Ambient == nil || dex.Ambient.Every < 100 || dex.Ambient.Every > 14400 ||
+		len(dex.Ambient.Lines) < 2 || len(dex.Ambient.Lines) > 4 {
+		t.Errorf("dex-creator ambient = %+v, want a 2..4 line block inside the rule-9 cadence", dex.Ambient)
+	}
+
+	// Row 7: the clickbait crab — flapper's tier-2 numbers, aggressive,
+	// respawn 60, home of the new room, no drops.
+	cr, ok := charts["clickbait-crab"]
+	if !ok {
+		t.Fatal("chartype clickbait-crab missing")
+	}
+	if cr.Name != "a clickbait crab" || cr.Room != "sticker-wall" || cr.Respawn != 60 ||
+		!cr.Aggressive || cr.HP != 18 || cr.Damage != 5 || cr.XP != 16 || len(cr.Drops) != 0 {
+		t.Errorf("clickbait-crab = %+v, want article+creature name, home sticker-wall, respawn 60, aggressive, 18/5/16, no drops", cr)
+	}
+	if !strings.Contains(cr.Description, "claw") {
+		t.Errorf("clickbait-crab description = %q, want the one-claw flavor", cr.Description)
+	}
+
+	// Row 5: Casey's first ambient block; her dialogue, schedule and
+	// stats stay exactly as M2 authored them.
+	casey, ok := charts["cage-hand"]
+	if !ok {
+		t.Fatal("chartype cage-hand missing")
+	}
+	if casey.Ambient == nil || casey.Ambient.Every < 100 || casey.Ambient.Every > 14400 ||
+		len(casey.Ambient.Lines) < 2 || len(casey.Ambient.Lines) > 3 {
+		t.Errorf("cage-hand ambient = %+v, want a 2..3 line block inside the rule-9 cadence", casey.Ambient)
+	}
+	if len(casey.Dialogue) != 1 || casey.Dialogue[0].Keywords[0] != "commission" {
+		t.Errorf("cage-hand dialogue = %+v, want the single commission entry untouched", casey.Dialogue)
+	}
+	if len(casey.Schedule) != 2 || casey.Schedule[0] != "cage-row" || casey.Schedule[1] != "cold-aisle" {
+		t.Errorf("cage-hand schedule = %v, want [cage-row cold-aisle] untouched", casey.Schedule)
+	}
+	if casey.HP != 0 || casey.Damage != 0 || casey.XP != 0 || casey.Aggressive || casey.Respawn != 0 {
+		t.Errorf("cage-hand stats = %+v, want the giver's 0/0/0 non-aggressive no-respawn shape", casey)
 	}
 }
 

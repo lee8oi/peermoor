@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/lee8oi/peermoor/internal/content"
@@ -228,5 +229,100 @@ func TestSeedNPCsSkipsUnplacedChartypes(t *testing.T) {
 	}
 	if len(st.Characters) != 1 {
 		t.Errorf("characters = %d, want 1", len(st.Characters))
+	}
+}
+
+// TestSeedRoomItemsOnFreshBoot pins the M5 Item 0 mechanism extended
+// by M6 (2026-12-31): a fresh boot over the shipped content places
+// exactly three records — the lost label on Lost Property Corner's
+// ground, the toolbox on The Power Closet's ground, and the cookie
+// inside that toolbox (holder = the minted container id) — each in the
+// it_<16 hex> id shape; a second seed pass over the same state adds
+// nothing (the identical records skip re-adding); and a re-boot over
+// the saved state leaves state.json byte-identical.
+func TestSeedRoomItemsOnFreshBoot(t *testing.T) {
+	dir := t.TempDir()
+	world := shippedWorld(t)
+
+	// Boot 1: fresh → NPC seed + item seed → save.
+	persist1 := store.New(dir)
+	if err := persist1.Load(world); err != nil {
+		t.Fatalf("boot1 Load: %v", err)
+	}
+	st1 := persist1.State()
+	New(st1, world, event.New(), persist1, 1)
+
+	if len(st1.Items) != 3 {
+		t.Fatalf("items after boot1 = %d (%+v), want exactly the three seeded records", len(st1.Items), st1.Items)
+	}
+	var label, box, cookie *store.Item
+	for i := range st1.Items {
+		it := &st1.Items[i]
+		switch {
+		case it.Itemtype == "prefix":
+			label = it
+		case it.Itemtype == "toolbox":
+			box = it
+		case it.Itemtype == "keepalive":
+			cookie = it
+		}
+	}
+	if label == nil || label.Room != "lost-property-corner" || label.Holder != "" {
+		t.Errorf("label = %+v, want an unheld prefix on Lost Property Corner's ground", label)
+	}
+	if box == nil || box.Room != "pdu" || box.Holder != "" {
+		t.Errorf("toolbox = %+v, want an unheld toolbox on The Power Closet's ground", box)
+	}
+	if cookie == nil || box == nil || cookie.Holder == "" || cookie.Holder != box.ID || cookie.Room != "" {
+		t.Errorf("cookie = %+v, want the keepalive held by the minted toolbox", cookie)
+	}
+	if label == nil || box == nil || cookie == nil {
+		t.Fatalf("seeded records = %+v, want label + toolbox + cookie", st1.Items)
+	}
+	for _, it := range []store.Item{*label, *box, *cookie} {
+		if !strings.HasPrefix(it.ID, "it_") || len(it.ID) != len("it_")+16 {
+			t.Errorf("seeded item id = %q, want it_<16 hex> (§4.14.2)", it.ID)
+		}
+	}
+	// The seed marks the store dirty: one Save persists it.
+	if err := persist1.Save(); err != nil {
+		t.Fatalf("boot1 Save: %v", err)
+	}
+	raw1, err := os.ReadFile(filepath.Join(dir, "state.json"))
+	if err != nil {
+		t.Fatalf("state.json: %v", err)
+	}
+	if !bytes.Contains(raw1, []byte(`"lost-property-corner"`)) || !bytes.Contains(raw1, []byte(`"pdu"`)) {
+		t.Error("state.json missing the seeded corner label or Power Closet records")
+	}
+
+	// The idempotent half over live state: a second pass creates nothing.
+	if seedRoomItems(st1, world) {
+		t.Error("second seed pass reported creation")
+	}
+	if len(st1.Items) != 3 {
+		t.Errorf("items after second pass = %d, want 3", len(st1.Items))
+	}
+
+	// Boot 2: same dir — New over the saved state adds nothing and
+	// the file stays byte-identical (a clean store saves nothing).
+	persist2 := store.New(dir)
+	if err := persist2.Load(world); err != nil {
+		t.Fatalf("boot2 Load: %v", err)
+	}
+	st2 := persist2.State()
+	New(st2, world, event.New(), persist2, 1)
+	if len(st2.Items) != 3 {
+		t.Fatalf("items after boot2 = %d, want 3 (skipped re-add)", len(st2.Items))
+	}
+	if err := persist2.Save(); err != nil {
+		t.Fatalf("boot2 Save: %v", err)
+	}
+	raw2, err := os.ReadFile(filepath.Join(dir, "state.json"))
+	if err != nil {
+		t.Fatalf("state.json after boot2: %v", err)
+	}
+	if string(raw1) != string(raw2) {
+		t.Error("second boot rewrote state.json")
 	}
 }

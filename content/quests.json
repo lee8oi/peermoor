@@ -1,23 +1,25 @@
 [
   {
     "id": "trace-the-route",
-    "name": "Trace the Route",
+    "name": "Find the Lost Label",
     "giver": "traceroute",
     "steps": [
       { "kind": "goto", "target": "blackhole" },
       { "kind": "kill", "target": "flapper" },
-      { "kind": "acquire", "target": "prefix" }
+      { "kind": "acquire", "target": "prefix" },
+      { "kind": "talk", "target": "mo-moderator" }
     ],
     "reward": { "marks": 20 }
   },
   {
     "id": "clear-the-rack",
-    "name": "Clear the Rack",
+    "name": "Clear the Back Stall",
     "giver": "cage-hand",
     "steps": [
       { "kind": "goto", "target": "cold-aisle" },
       { "kind": "kill", "target": "hot-aisle-crawler" },
-      { "kind": "acquire", "target": "jumper" }
+      { "kind": "acquire", "target": "jumper" },
+      { "kind": "talk", "target": "cage-hand" }
     ],
     "reward": { "marks": 20 }
   }

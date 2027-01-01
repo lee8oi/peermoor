@@ -7,13 +7,15 @@ package main
 // sell the brass tag at the broker, read the looking glass — then the
 // routing table north of the Trunk (the trace-the-route commission
 // accepted off the traceroute's dialogue keyword, its goto/kill/
-// acquire steps walked to completion and the 20-mark reward, then
+// acquire steps walked to M5's appended talk step, `talk mo`
+// completing it for the 20-mark reward, then
 // the stray ping's patrol arrival, the leak's flapper ambush, the
-// prefix drop and sale) — then the colo east of the Cut (the
+// lost label drop and sale) — then the colo east of the Cut (the
 // clear-the-rack commission accepted off the cage hand's dialogue
-// keyword and walked goto → kill → acquire to its 20-mark reward on
+// keyword and walked goto → kill → acquire → talk (Casey) to its
+// 20-mark reward on
 // the colo legs, the cage hand's patrol, the rack's crawler ambush,
-// the jumper drop and sale) — then SIGTERM and check state.json is
+// the meme pin drop and sale) — then SIGTERM and check state.json is
 // consistent. A refusal
 // fails the run unless the design intends it (the safe-room attack
 // refusal).
@@ -150,12 +152,16 @@ func findSliceChar(st *store.State, name string) *store.Character {
 // marks (the slice's 20, area 5's stray ping 5 + flapper 16, area
 // 6's crawler 18 — the XP pins every kill; 59 stops one short of the
 // level-4 threshold at 60; marks carry the three sales — brass 5,
-// prefix 8, jumper 10 — plus trace-the-route's 20 and
+// lost label 8, meme pin 10 — plus trace-the-route's 20 and
 // clear-the-rack's 20). The run
 // outlives every killed chart's 60 s respawn except the last, so
 // only the crawler — fallen seconds ago — is checked dead; all
-// three drops are gone, both quests sit completed, one notice
-// remains, and the 033 journal sits beside the file.
+// three drops are gone, both quests sit completed, the one notice
+// remains, M5 Item 0's seeded lost label still stands in Lost
+// Property Corner and M6's toolbox still stands in The Power Closet
+// with its cookie inside (the script never opens the loose panel or
+// enters the closet), and the
+// 033 journal sits beside the file.
 func assertSliceState(t *testing.T, dataDir, charName, noticeText string) {
 	t.Helper()
 	world, err := content.Load(filepath.Join("..", "..", "content"))
@@ -188,7 +194,7 @@ func assertSliceState(t *testing.T, dataDir, charName, noticeText string) {
 		t.Errorf("HP = %d/%d, want a live character inside its max", killer.HP, killer.MaxHP)
 	}
 	if killer.Marks != 63 {
-		t.Errorf("marks = %d, want 63 (brass tag 5 + prefix 8 + jumper 10 + trace-the-route 20 + clear-the-rack 20)", killer.Marks)
+		t.Errorf("marks = %d, want 63 (brass tag 5 + lost label 8 + meme pin 10 + trace-the-route 20 + clear-the-rack 20)", killer.Marks)
 	}
 	if qs := killer.Quests["trace-the-route"]; qs == nil || qs.Status != store.QuestCompleted {
 		t.Errorf("quest trace-the-route = %+v, want completed (its 20 marks are inside the 63)", qs)
@@ -203,8 +209,43 @@ func assertSliceState(t *testing.T, dataDir, charName, noticeText string) {
 	if acc := st.Accounts[charName]; acc == nil || acc.Character != killer.ID {
 		t.Errorf("account %q binding = %+v, want character %q", charName, acc, killer.ID)
 	}
-	if len(st.Items) != 0 {
-		t.Errorf("items = %+v, want none (all three drops were sold, not left dangling)", st.Items)
+	// The three drops were sold; the surviving records are M5 Item
+	// 0's seeded label in Lost Property Corner and M6 Item 0's
+	// Power Closet pair — the toolbox on the ground with the cookie
+	// inside it (holder = the toolbox's instance id).
+	if len(st.Items) != 3 {
+		t.Errorf("items = %+v, want exactly the three seeded records", st.Items)
+	}
+	var box *store.Item
+	for i := range st.Items {
+		it := &st.Items[i]
+		switch {
+		case it.Itemtype == "prefix":
+			if it.Room != "lost-property-corner" || it.Holder != "" {
+				t.Errorf("label = %+v, want the unheld prefix on Lost Property Corner's ground", *it)
+			}
+		case it.Itemtype == "toolbox":
+			if it.Room != "pdu" || it.Holder != "" {
+				t.Errorf("toolbox = %+v, want the unheld toolbox on The Power Closet's ground", *it)
+			}
+			box = it
+		case it.Itemtype == "keepalive":
+			// the cookie: holder checked against box below
+		default:
+			t.Errorf("unexpected item = %+v", *it)
+		}
+	}
+	if box == nil {
+		t.Fatal("toolbox record missing from state.json")
+	}
+	cookieInBox := false
+	for i := range st.Items {
+		if st.Items[i].Itemtype == "keepalive" && st.Items[i].Holder == box.ID {
+			cookieInBox = true
+		}
+	}
+	if !cookieInBox {
+		t.Errorf("items = %+v, want the cookie held by toolbox %q", st.Items, box.ID)
 	}
 	if len(st.Notices) != 1 || st.Notices[0].Text != noticeText || st.Notices[0].Author != killer.ID {
 		t.Errorf("notices = %+v, want one %q authored by %s", st.Notices, noticeText, killer.ID)
@@ -214,7 +255,7 @@ func assertSliceState(t *testing.T, dataDir, charName, noticeText string) {
 	// run outlives that window for all but the last kill — XP 59
 	// (above) proves all five. The crawler fell seconds before
 	// shutdown: its body is still in the rack.
-	if crawler := findSliceChar(st, "a hot-aisle crawler"); crawler == nil || !crawler.Dead || crawler.Room != "rack" {
+	if crawler := findSliceChar(st, "a lag slug"); crawler == nil || !crawler.Dead || crawler.Room != "rack" {
 		t.Errorf("crawler = %+v, want dead in rack", crawler)
 	}
 	if broker := findSliceChar(st, "the broker"); broker == nil || broker.Dead {
@@ -509,9 +550,9 @@ func (wc *sliceWS) close() { _ = wc.conn.Close() }
 func (tc *sliceText) walkToRoutingTable(t *testing.T) {
 	t.Helper()
 	for _, step := range []struct{ dir, block string }{
-		{"north", "\r\n\r\nThe Gate"},
-		{"north", "\r\n\r\nThe Trunk"},
-		{"north", "\r\n\r\nThe Routing Table"},
+		{"north", "\r\n\r\nThe Town Gate"},
+		{"north", "\r\n\r\nThe Crossroads"},
+		{"north", "\r\n\r\nForum Square"},
 	} {
 		tc.send(t, "go "+step.dir)
 		tc.wait(t, "You go "+step.dir+".", 10*time.Second)
@@ -523,9 +564,9 @@ func (tc *sliceText) walkToRoutingTable(t *testing.T) {
 func (wc *sliceWS) walkToRoutingTable(t *testing.T) {
 	t.Helper()
 	for _, step := range []struct{ dir, block string }{
-		{"north", "\n\nThe Gate"},
-		{"north", "\n\nThe Trunk"},
-		{"north", "\n\nThe Routing Table"},
+		{"north", "\n\nThe Town Gate"},
+		{"north", "\n\nThe Crossroads"},
+		{"north", "\n\nForum Square"},
 	} {
 		wc.sendInput(t, "go "+step.dir)
 		wc.waitLine(t, "You go "+step.dir+".", 10*time.Second)
@@ -535,10 +576,11 @@ func (wc *sliceWS) walkToRoutingTable(t *testing.T) {
 
 // sliceArea5Text is the text leg through area 5 (owner decision
 // 2026-12-26): the join north of the Trunk, the stray ping's patrol
-// grind, the leak's ambush, the prefix home to the broker — and, at
+// grind, the leak's ambush, the lost label home to the broker — and, at
 // its head, the trace-the-route commission (D5): accepted off the
 // traceroute's dialogue keyword, walked goto → kill → acquire to the
-// completed state and the 20-mark reward (§9.2).
+// talk step, then completed by `talk mo` with the 20-mark reward
+// (§9.2, M5 row 6).
 //
 // Two races are scripted around, not through:
 //
@@ -561,11 +603,11 @@ func sliceArea5Text(t *testing.T, tc *sliceText) {
 	// the reply and the accept in the same tick, in emission order
 	// (say → reply → accept). The say must precede any attack —
 	// an engaged NPC never speaks.
-	tc.wait(t, "a traceroute arrives.", 30*time.Second)
+	tc.wait(t, "Tracy, the route runner arrives.", 30*time.Second)
 	tc.send(t, "say commission")
 	tc.wait(t, `You say, "commission"`, 10*time.Second)
-	tc.wait(t, `a traceroute says, "Walk the path north through the Next Hop to the Blackhole, break the flapper at the Leak, and bring back a prefix. That is the commission."`, 10*time.Second)
-	tc.wait(t, "You accept the commission: Trace the Route.", 10*time.Second)
+	tc.wait(t, `Tracy, the route runner says, "Walk the north corner to The Next Corner, break the glitch gremlin in Comment Alley, and bring back a lost label. That is the commission."`, 10*time.Second)
+	tc.wait(t, "You accept the commission: Find the Lost Label.", 10*time.Second)
 
 	// The goto step: north through the Next Hop to the Blackhole —
 	// room.entered fires the advance in the go's own event batch
@@ -573,17 +615,17 @@ func sliceArea5Text(t *testing.T, tc *sliceText) {
 	// walk back to the routing table for the attack loop.
 	tc.send(t, "go north")
 	tc.wait(t, "You go north.", 10*time.Second)
-	tc.wait(t, "\r\n\r\nThe Next Hop", 10*time.Second)
+	tc.wait(t, "\r\n\r\nThe Next Corner", 10*time.Second)
 	tc.send(t, "go north")
 	tc.wait(t, "You go north.", 10*time.Second)
-	tc.wait(t, "You advance Trace the Route to step 2.", 10*time.Second)
-	tc.wait(t, "\r\n\r\nThe Blackhole", 10*time.Second)
+	tc.wait(t, "You advance Find the Lost Label to step 2.", 10*time.Second)
+	tc.wait(t, "\r\n\r\nThe Lost Posts", 10*time.Second)
 	tc.send(t, "go south")
 	tc.wait(t, "You go south.", 10*time.Second)
-	tc.wait(t, "\r\n\r\nThe Next Hop", 10*time.Second)
+	tc.wait(t, "\r\n\r\nThe Next Corner", 10*time.Second)
 	tc.send(t, "go south")
 	tc.wait(t, "You go south.", 10*time.Second)
-	tc.wait(t, "\r\n\r\nThe Routing Table", 10*time.Second)
+	tc.wait(t, "\r\n\r\nForum Square", 10*time.Second)
 
 	for attempt := 0; ; attempt++ {
 		if attempt >= 4 {
@@ -592,10 +634,10 @@ func sliceArea5Text(t *testing.T, tc *sliceText) {
 		if attempt > 0 {
 			tc.walkToRoutingTable(t)
 		}
-		tc.wait(t, "a stray ping arrives.", 30*time.Second)
-		tc.send(t, "attack a stray ping")
-		tc.wait(t, "You attack a stray ping.", 10*time.Second)
-		if tc.waitAny(t, 60*time.Second, "a stray ping is dead.", "You are dead.") == "a stray ping is dead." {
+		tc.wait(t, "a pop-up pest arrives.", 30*time.Second)
+		tc.send(t, "attack a pop-up pest")
+		tc.wait(t, "You attack a pop-up pest.", 10*time.Second)
+		if tc.waitAny(t, 60*time.Second, "a pop-up pest is dead.", "You are dead.") == "a pop-up pest is dead." {
 			break
 		}
 		tc.wait(t, "You return to the lattice at The Exchange.", 90*time.Second)
@@ -611,55 +653,63 @@ func sliceArea5Text(t *testing.T, tc *sliceText) {
 		}
 		tc.send(t, "go west")
 		tc.wait(t, "You go west.", 10*time.Second)
-		tc.wait(t, "a flapper attacks you.", 10*time.Second)
-		tc.wait(t, "\r\n\r\nThe Leak", 10*time.Second)
-		tc.send(t, "attack a flapper")
-		if tc.waitAny(t, 75*time.Second, "a flapper is dead.", "You are dead.") == "a flapper is dead." {
+		tc.wait(t, "a glitch gremlin attacks you.", 10*time.Second)
+		tc.wait(t, "\r\n\r\nComment Alley", 10*time.Second)
+		tc.send(t, "attack a glitch gremlin")
+		if tc.waitAny(t, 75*time.Second, "a glitch gremlin is dead.", "You are dead.") == "a glitch gremlin is dead." {
 			break
 		}
 		tc.wait(t, "You return to the lattice at The Exchange.", 90*time.Second)
 	}
 	tc.wait(t, "You gain 16 XP. (total 41)", 10*time.Second)
 	tc.wait(t, "You reach level 3.", 10*time.Second)
-	tc.wait(t, "a flapper drops a prefix.", 10*time.Second)
+	tc.wait(t, "a glitch gremlin drops a lost label.", 10*time.Second)
 	// The kill step's advance rides the killing-blow round after
 	// the drop (§4.14.1–2 emission order), never on a lost retry.
-	tc.wait(t, "You advance Trace the Route to step 3.", 10*time.Second)
+	tc.wait(t, "You advance Find the Lost Label to step 3.", 10*time.Second)
 
 	// marks before/after the reward: nothing has paid out since
-	// the brass sale (5); the get mutates the pack, the acquire
-	// step fires live and pays 20 on the completing transition.
+	// the brass sale (5); the get mutates the pack and the acquire
+	// step fires live — M5 row 6: it advances to the appended talk
+	// step, so the 20 marks wait for Mo.
 	tc.send(t, "status")
 	tc.wait(t, "XP 41/60 — 5 marks", 10*time.Second)
-	tc.send(t, "get prefix")
-	tc.wait(t, "You pick up a prefix.", 10*time.Second)
-	tc.wait(t, "You complete Trace the Route. (+20 marks)", 10*time.Second)
+	tc.send(t, "get lost label")
+	tc.wait(t, "You pick up a lost label.", 10*time.Second)
+	tc.wait(t, "You advance Find the Lost Label to step 4.", 10*time.Second)
 	tc.send(t, "status")
-	tc.wait(t, "XP 41/60 — 25 marks", 10*time.Second)
+	tc.wait(t, "XP 41/60 — 5 marks", 10*time.Second)
 
-	// leak → join → Trunk → gate → exchange; the prefix sells for 8
-	// and the catalog line carries both wares.
+	// leak → Forum Square: `talk mo` draws Mo's reply and completes
+	// the commission on the talk step (+20 lands here), then the
+	// walk home: Forum Square → join → Trunk → gate → exchange; the
+	// lost label sells for 8 and the catalog line carries both wares.
 	tc.send(t, "go east")
 	tc.wait(t, "You go east.", 10*time.Second)
-	tc.wait(t, "\r\n\r\nThe Routing Table", 10*time.Second)
+	tc.wait(t, "\r\n\r\nForum Square", 10*time.Second)
+	tc.send(t, "talk mo")
+	tc.wait(t, `Mo, the moderator says, "Nice is the house rule here. Threads behave, people behave, everybody goes home happy."`, 10*time.Second)
+	tc.wait(t, "You complete Find the Lost Label. (+20 marks)", 10*time.Second)
+	tc.send(t, "status")
+	tc.wait(t, "XP 41/60 — 25 marks", 10*time.Second)
 	tc.send(t, "go south")
 	tc.wait(t, "You go south.", 10*time.Second)
-	tc.wait(t, "\r\n\r\nThe Trunk", 10*time.Second)
+	tc.wait(t, "\r\n\r\nThe Crossroads", 10*time.Second)
 	tc.send(t, "go south")
 	tc.wait(t, "You go south.", 10*time.Second)
-	tc.wait(t, "\r\n\r\nThe Gate", 10*time.Second)
+	tc.wait(t, "\r\n\r\nThe Town Gate", 10*time.Second)
 	tc.send(t, "go south")
 	tc.wait(t, "You go south.", 10*time.Second)
 	tc.wait(t, "\r\n\r\nThe Exchange", 10*time.Second)
 	tc.wait(t, `On the looking glass: "acceptance run" — slice-runner.`, 10*time.Second)
-	tc.send(t, "sell prefix")
-	tc.wait(t, "You sell a prefix for 8 marks.", 10*time.Second)
+	tc.send(t, "sell lost label")
+	tc.wait(t, "You sell a lost label for 8 marks.", 10*time.Second)
 	tc.send(t, "list")
-	tc.wait(t, "The broker buys: a brass tag (5 marks), a prefix (8 marks), a jumper (10 marks), a keepalive (5 marks).", 10*time.Second)
-	tc.wait(t, "The broker sells: a brass tag (5 marks), a prefix (16 marks), a jumper (20 marks), a keepalive (10 marks).", 10*time.Second)
+	tc.wait(t, "The broker buys: a brass tag (5 marks), a lost label (8 marks), a meme pin (10 marks), a cookie (5 marks).", 10*time.Second)
+	tc.wait(t, "The broker sells: a brass tag (5 marks), a lost label (16 marks), a meme pin (20 marks), a cookie (10 marks).", 10*time.Second)
 	tc.send(t, "status")
 	tc.wait(t, "XP 41/60", 10*time.Second)
-	tc.wait(t, "— 33 marks", 10*time.Second) // 5 + prefix 8 + reward 20
+	tc.wait(t, "— 33 marks", 10*time.Second) // 5 + lost label 8 + reward 20
 }
 
 // sliceArea5WS is the WebSocket twin of sliceArea5Text.
@@ -668,26 +718,26 @@ func sliceArea5WS(t *testing.T, wc *sliceWS) {
 
 	// D5 accept twin: live arrival, keyword say, reply + accept in
 	// one tick's emission order; the say precedes any attack.
-	wc.waitLine(t, "a traceroute arrives.", 30*time.Second)
+	wc.waitLine(t, "Tracy, the route runner arrives.", 30*time.Second)
 	wc.sendInput(t, "say commission")
 	wc.waitLine(t, `You say, "commission"`, 10*time.Second)
-	wc.waitLine(t, `a traceroute says, "Walk the path north through the Next Hop to the Blackhole, break the flapper at the Leak, and bring back a prefix. That is the commission."`, 10*time.Second)
-	wc.waitLine(t, "You accept the commission: Trace the Route.", 10*time.Second)
+	wc.waitLine(t, `Tracy, the route runner says, "Walk the north corner to The Next Corner, break the glitch gremlin in Comment Alley, and bring back a lost label. That is the commission."`, 10*time.Second)
+	wc.waitLine(t, "You accept the commission: Find the Lost Label.", 10*time.Second)
 
 	// The goto step, text twin: You-go → advance → §5.5 block.
 	wc.sendInput(t, "go north")
 	wc.waitLine(t, "You go north.", 10*time.Second)
-	wc.waitLine(t, "\n\nThe Next Hop", 10*time.Second)
+	wc.waitLine(t, "\n\nThe Next Corner", 10*time.Second)
 	wc.sendInput(t, "go north")
 	wc.waitLine(t, "You go north.", 10*time.Second)
-	wc.waitLine(t, "You advance Trace the Route to step 2.", 10*time.Second)
-	wc.waitLine(t, "\n\nThe Blackhole", 10*time.Second)
+	wc.waitLine(t, "You advance Find the Lost Label to step 2.", 10*time.Second)
+	wc.waitLine(t, "\n\nThe Lost Posts", 10*time.Second)
 	wc.sendInput(t, "go south")
 	wc.waitLine(t, "You go south.", 10*time.Second)
-	wc.waitLine(t, "\n\nThe Next Hop", 10*time.Second)
+	wc.waitLine(t, "\n\nThe Next Corner", 10*time.Second)
 	wc.sendInput(t, "go south")
 	wc.waitLine(t, "You go south.", 10*time.Second)
-	wc.waitLine(t, "\n\nThe Routing Table", 10*time.Second)
+	wc.waitLine(t, "\n\nForum Square", 10*time.Second)
 
 	for attempt := 0; ; attempt++ {
 		if attempt >= 4 {
@@ -696,10 +746,10 @@ func sliceArea5WS(t *testing.T, wc *sliceWS) {
 		if attempt > 0 {
 			wc.walkToRoutingTable(t)
 		}
-		wc.waitLine(t, "a stray ping arrives.", 30*time.Second)
-		wc.sendInput(t, "attack a stray ping")
-		wc.waitLine(t, "You attack a stray ping.", 10*time.Second)
-		if wc.waitAnyLine(t, 60*time.Second, "a stray ping is dead.", "You are dead.") == "a stray ping is dead." {
+		wc.waitLine(t, "a pop-up pest arrives.", 30*time.Second)
+		wc.sendInput(t, "attack a pop-up pest")
+		wc.waitLine(t, "You attack a pop-up pest.", 10*time.Second)
+		if wc.waitAnyLine(t, 60*time.Second, "a pop-up pest is dead.", "You are dead.") == "a pop-up pest is dead." {
 			break
 		}
 		wc.waitLine(t, "You return to the lattice at The Exchange.", 90*time.Second)
@@ -715,52 +765,59 @@ func sliceArea5WS(t *testing.T, wc *sliceWS) {
 		}
 		wc.sendInput(t, "go west")
 		wc.waitLine(t, "You go west.", 10*time.Second)
-		wc.waitLine(t, "a flapper attacks you.", 10*time.Second)
-		wc.waitLine(t, "\n\nThe Leak", 10*time.Second)
-		wc.sendInput(t, "attack a flapper")
-		if wc.waitAnyLine(t, 75*time.Second, "a flapper is dead.", "You are dead.") == "a flapper is dead." {
+		wc.waitLine(t, "a glitch gremlin attacks you.", 10*time.Second)
+		wc.waitLine(t, "\n\nComment Alley", 10*time.Second)
+		wc.sendInput(t, "attack a glitch gremlin")
+		if wc.waitAnyLine(t, 75*time.Second, "a glitch gremlin is dead.", "You are dead.") == "a glitch gremlin is dead." {
 			break
 		}
 		wc.waitLine(t, "You return to the lattice at The Exchange.", 90*time.Second)
 	}
 	wc.waitLine(t, "You gain 16 XP. (total 41)", 10*time.Second)
 	wc.waitLine(t, "You reach level 3.", 10*time.Second)
-	wc.waitLine(t, "a flapper drops a prefix.", 10*time.Second)
+	wc.waitLine(t, "a glitch gremlin drops a lost label.", 10*time.Second)
 	// The kill step's advance rides the killing-blow round after
 	// the drop (§4.14.1–2 emission order), never on a lost retry.
-	wc.waitLine(t, "You advance Trace the Route to step 3.", 10*time.Second)
+	wc.waitLine(t, "You advance Find the Lost Label to step 3.", 10*time.Second)
 
-	// marks before/after the reward (text twin): 5 → 25 on the
-	// acquire fire, 33 once the prefix sells.
+	// marks before/after the reward (text twin): the get advances to
+	// M5 row 6's talk step (5 → 5), Mo's talk completes it (+20 →
+	// 25), 33 once the lost label sells.
 	wc.sendInput(t, "status")
 	wc.waitLine(t, "XP 41/60 — 5 marks", 10*time.Second)
-	wc.sendInput(t, "get prefix")
-	wc.waitLine(t, "You pick up a prefix.", 10*time.Second)
-	wc.waitLine(t, "You complete Trace the Route. (+20 marks)", 10*time.Second)
+	wc.sendInput(t, "get lost label")
+	wc.waitLine(t, "You pick up a lost label.", 10*time.Second)
+	wc.waitLine(t, "You advance Find the Lost Label to step 4.", 10*time.Second)
 	wc.sendInput(t, "status")
-	wc.waitLine(t, "XP 41/60 — 25 marks", 10*time.Second)
+	wc.waitLine(t, "XP 41/60 — 5 marks", 10*time.Second)
 
+	// leak → Forum Square: talk to Mo completes the commission.
 	wc.sendInput(t, "go east")
 	wc.waitLine(t, "You go east.", 10*time.Second)
-	wc.waitLine(t, "\n\nThe Routing Table", 10*time.Second)
+	wc.waitLine(t, "\n\nForum Square", 10*time.Second)
+	wc.sendInput(t, "talk mo")
+	wc.waitLine(t, `Mo, the moderator says, "Nice is the house rule here. Threads behave, people behave, everybody goes home happy."`, 10*time.Second)
+	wc.waitLine(t, "You complete Find the Lost Label. (+20 marks)", 10*time.Second)
+	wc.sendInput(t, "status")
+	wc.waitLine(t, "XP 41/60 — 25 marks", 10*time.Second)
 	wc.sendInput(t, "go south")
 	wc.waitLine(t, "You go south.", 10*time.Second)
-	wc.waitLine(t, "\n\nThe Trunk", 10*time.Second)
+	wc.waitLine(t, "\n\nThe Crossroads", 10*time.Second)
 	wc.sendInput(t, "go south")
 	wc.waitLine(t, "You go south.", 10*time.Second)
-	wc.waitLine(t, "\n\nThe Gate", 10*time.Second)
+	wc.waitLine(t, "\n\nThe Town Gate", 10*time.Second)
 	wc.sendInput(t, "go south")
 	wc.waitLine(t, "You go south.", 10*time.Second)
 	wc.waitLine(t, "\n\nThe Exchange", 10*time.Second)
 	wc.waitLine(t, `On the looking glass: "ws acceptance run" — ws-runner.`, 10*time.Second)
-	wc.sendInput(t, "sell prefix")
-	wc.waitLine(t, "You sell a prefix for 8 marks.", 10*time.Second)
+	wc.sendInput(t, "sell lost label")
+	wc.waitLine(t, "You sell a lost label for 8 marks.", 10*time.Second)
 	wc.sendInput(t, "list")
-	wc.waitLine(t, "The broker buys: a brass tag (5 marks), a prefix (8 marks), a jumper (10 marks), a keepalive (5 marks).", 10*time.Second)
-	wc.waitLine(t, "The broker sells: a brass tag (5 marks), a prefix (16 marks), a jumper (20 marks), a keepalive (10 marks).", 10*time.Second)
+	wc.waitLine(t, "The broker buys: a brass tag (5 marks), a lost label (8 marks), a meme pin (10 marks), a cookie (5 marks).", 10*time.Second)
+	wc.waitLine(t, "The broker sells: a brass tag (5 marks), a lost label (16 marks), a meme pin (20 marks), a cookie (10 marks).", 10*time.Second)
 	wc.sendInput(t, "status")
 	wc.waitLine(t, "XP 41/60", 10*time.Second)
-	wc.waitLine(t, "— 33 marks", 10*time.Second) // 5 + prefix 8 + reward 20
+	wc.waitLine(t, "— 33 marks", 10*time.Second) // 5 + lost label 8 + reward 20
 }
 
 // --- area 6 (§1.9): the colo ------------------------------------------------
@@ -775,7 +832,7 @@ func sliceArea5WS(t *testing.T, wc *sliceWS) {
 // schedule's cage-row → cold-aisle leg (guaranteed within one 20 s
 // cycle whether the hand starts in either room), the goto advance
 // ahead of the Cold Aisle block, and the hand pinned present in that
-// block (the arrival lands well inside its dwell). The Rack arrival
+// block (the arrival lands well inside its dwell). The Back Stall arrival
 // ends with the crawler's ambush waits
 // (§4.15.1): You-go → combat.started → block, events pushing ahead
 // of the §5.5 block. Retry walks (confirmPatrol false) skip the
@@ -783,12 +840,12 @@ func sliceArea5WS(t *testing.T, wc *sliceWS) {
 func (tc *sliceText) walkToRack(t *testing.T, confirmPatrol bool) {
 	t.Helper()
 	for _, step := range []struct{ dir, block string }{
-		{"north", "\r\n\r\nThe Gate"},
-		{"north", "\r\n\r\nThe Trunk"},
-		{"east", "\r\n\r\nThe Local Loop"},
-		{"east", "\r\n\r\nThe Cut"},
-		{"east", "\r\n\r\nThe Patch Panel"},
-		{"east", "\r\n\r\nThe Cage Row"},
+		{"north", "\r\n\r\nThe Town Gate"},
+		{"north", "\r\n\r\nThe Crossroads"},
+		{"east", "\r\n\r\nLoop Street"},
+		{"east", "\r\n\r\nThe Roadworks"},
+		{"east", "\r\n\r\nMarket Gate"},
+		{"east", "\r\n\r\nThe Meme Market"},
 	} {
 		tc.send(t, "go "+step.dir)
 		tc.wait(t, "You go "+step.dir+".", 10*time.Second)
@@ -798,12 +855,12 @@ func (tc *sliceText) walkToRack(t *testing.T, confirmPatrol bool) {
 		// D5 accept: a fresh arrival pins the dwell — the hand
 		// cannot step for 10 s, so the say's reply and accept
 		// land safely before the next patrol step.
-		tc.wait(t, "a cage hand arrives.", 30*time.Second)
+		tc.wait(t, "Casey, the stall keeper arrives.", 30*time.Second)
 		tc.send(t, "say commission")
 		tc.wait(t, `You say, "commission"`, 10*time.Second)
-		tc.wait(t, `a cage hand says, "Walk the cold aisle to the rack, break the crawler, and bring back a jumper. That is the commission."`, 10*time.Second)
-		tc.wait(t, "You accept the commission: Clear the Rack.", 10*time.Second)
-		tc.wait(t, "a cage hand leaves north.", 30*time.Second)
+		tc.wait(t, `Casey, the stall keeper says, "Walk the Quiet Aisle to the Back Stall, break the lag slug, and bring back a meme pin. That is the commission."`, 10*time.Second)
+		tc.wait(t, "You accept the commission: Clear the Back Stall.", 10*time.Second)
+		tc.wait(t, "Casey, the stall keeper leaves north.", 30*time.Second)
 	}
 	tc.send(t, "go north")
 	tc.wait(t, "You go north.", 10*time.Second)
@@ -811,28 +868,28 @@ func (tc *sliceText) walkToRack(t *testing.T, confirmPatrol bool) {
 		// The goto step advances in the go's own event batch,
 		// after the You-go line and ahead of the §5.5 block
 		// (079's emission order).
-		tc.wait(t, "You advance Clear the Rack to step 2.", 10*time.Second)
+		tc.wait(t, "You advance Clear the Back Stall to step 2.", 10*time.Second)
 	}
-	tc.wait(t, "\r\n\r\nThe Cold Aisle", 10*time.Second)
+	tc.wait(t, "\r\n\r\nThe Quiet Aisle", 10*time.Second)
 	if confirmPatrol {
-		tc.wait(t, "Also here: a cage hand.", 10*time.Second)
+		tc.wait(t, "Also here: Casey, the stall keeper.", 10*time.Second)
 	}
 	tc.send(t, "go north")
 	tc.wait(t, "You go north.", 10*time.Second)
-	tc.wait(t, "a hot-aisle crawler attacks you.", 10*time.Second)
-	tc.wait(t, "\r\n\r\nThe Rack", 10*time.Second)
+	tc.wait(t, "a lag slug attacks you.", 10*time.Second)
+	tc.wait(t, "\r\n\r\nThe Back Stall", 10*time.Second)
 }
 
 // walkToRack is the WS twin (blocks join with "\n").
 func (wc *sliceWS) walkToRack(t *testing.T, confirmPatrol bool) {
 	t.Helper()
 	for _, step := range []struct{ dir, block string }{
-		{"north", "\n\nThe Gate"},
-		{"north", "\n\nThe Trunk"},
-		{"east", "\n\nThe Local Loop"},
-		{"east", "\n\nThe Cut"},
-		{"east", "\n\nThe Patch Panel"},
-		{"east", "\n\nThe Cage Row"},
+		{"north", "\n\nThe Town Gate"},
+		{"north", "\n\nThe Crossroads"},
+		{"east", "\n\nLoop Street"},
+		{"east", "\n\nThe Roadworks"},
+		{"east", "\n\nMarket Gate"},
+		{"east", "\n\nThe Meme Market"},
 	} {
 		wc.sendInput(t, "go "+step.dir)
 		wc.waitLine(t, "You go "+step.dir+".", 10*time.Second)
@@ -842,36 +899,37 @@ func (wc *sliceWS) walkToRack(t *testing.T, confirmPatrol bool) {
 		// D5 accept twin: fresh arrival pins the dwell; say →
 		// reply → accept in one tick, before the cold-aisle
 		// arrival so the goto step registers on entry.
-		wc.waitLine(t, "a cage hand arrives.", 30*time.Second)
+		wc.waitLine(t, "Casey, the stall keeper arrives.", 30*time.Second)
 		wc.sendInput(t, "say commission")
 		wc.waitLine(t, `You say, "commission"`, 10*time.Second)
-		wc.waitLine(t, `a cage hand says, "Walk the cold aisle to the rack, break the crawler, and bring back a jumper. That is the commission."`, 10*time.Second)
-		wc.waitLine(t, "You accept the commission: Clear the Rack.", 10*time.Second)
-		wc.waitLine(t, "a cage hand leaves north.", 30*time.Second)
+		wc.waitLine(t, `Casey, the stall keeper says, "Walk the Quiet Aisle to the Back Stall, break the lag slug, and bring back a meme pin. That is the commission."`, 10*time.Second)
+		wc.waitLine(t, "You accept the commission: Clear the Back Stall.", 10*time.Second)
+		wc.waitLine(t, "Casey, the stall keeper leaves north.", 30*time.Second)
 	}
 	wc.sendInput(t, "go north")
 	wc.waitLine(t, "You go north.", 10*time.Second)
 	if confirmPatrol {
 		// The goto step advances ahead of the §5.5 block (079's
 		// emission order).
-		wc.waitLine(t, "You advance Clear the Rack to step 2.", 10*time.Second)
+		wc.waitLine(t, "You advance Clear the Back Stall to step 2.", 10*time.Second)
 	}
-	wc.waitLine(t, "\n\nThe Cold Aisle", 10*time.Second)
+	wc.waitLine(t, "\n\nThe Quiet Aisle", 10*time.Second)
 	if confirmPatrol {
-		wc.waitLine(t, "Also here: a cage hand.", 10*time.Second)
+		wc.waitLine(t, "Also here: Casey, the stall keeper.", 10*time.Second)
 	}
 	wc.sendInput(t, "go north")
 	wc.waitLine(t, "You go north.", 10*time.Second)
-	wc.waitLine(t, "a hot-aisle crawler attacks you.", 10*time.Second)
-	wc.waitLine(t, "\n\nThe Rack", 10*time.Second)
+	wc.waitLine(t, "a lag slug attacks you.", 10*time.Second)
+	wc.waitLine(t, "\n\nThe Back Stall", 10*time.Second)
 }
 
 // sliceArea6Text is the text leg through area 6 (§1.9): the colo
 // east of the Cut, the clear-the-rack commission (D5): accepted off
 // the cage hand's dialogue keyword at the Cage Row dwell, its
-// goto/kill/acquire steps walked on the colo legs to the completed
-// state and the 20-mark reward (§9.2) — then the cage hand's
-// patrol, the rack's ambush and the jumper home to the broker.
+// goto/kill/acquire steps walked on the colo legs to the appended
+// talk step, then completed by `talk casey` at the market with the
+// 20-mark reward (§9.2, M6 row 6) — then the cage hand's
+// patrol, the rack's ambush and the meme pin home to the broker.
 //
 // The crawler out-damages whatever HP the walk arrives with (no regen
 // between fights), so — like the flapper — a lost engagement costs
@@ -889,39 +947,55 @@ func sliceArea6Text(t *testing.T, tc *sliceText) {
 		if attempt > 0 {
 			tc.walkToRack(t, false)
 		}
-		tc.send(t, "attack a hot-aisle crawler")
-		if tc.waitAny(t, 75*time.Second, "a hot-aisle crawler is dead.", "You are dead.") == "a hot-aisle crawler is dead." {
+		tc.send(t, "attack a lag slug")
+		if tc.waitAny(t, 75*time.Second, "a lag slug is dead.", "You are dead.") == "a lag slug is dead." {
 			break
 		}
 		tc.wait(t, "You return to the lattice at The Exchange.", 90*time.Second)
 	}
 	tc.wait(t, "You gain 18 XP. (total 59)", 10*time.Second)
-	tc.wait(t, "a hot-aisle crawler drops a jumper.", 10*time.Second)
+	tc.wait(t, "a lag slug drops a meme pin.", 10*time.Second)
 	// The kill step's advance rides the killing-blow round after
 	// the drop (§4.14.1–2 emission order), never on a lost retry.
-	tc.wait(t, "You advance Clear the Rack to step 3.", 10*time.Second)
+	tc.wait(t, "You advance Clear the Back Stall to step 3.", 10*time.Second)
 
 	// marks before/after the reward: nothing has paid out since
-	// the prefix sale (33); the get mutates the pack, the acquire
-	// step fires live and pays 20 on the completing transition.
+	// the lost label sale (33); the get mutates the pack, the acquire
+	// step fires live and — M6 row 6 — advances to the appended talk
+	// step instead of completing; the 20 now wait for Casey.
 	tc.send(t, "status")
 	tc.wait(t, "XP 59/60 — 33 marks", 10*time.Second)
-	tc.send(t, "get jumper")
-	tc.wait(t, "You pick up a jumper.", 10*time.Second)
-	tc.wait(t, "You complete Clear the Rack. (+20 marks)", 10*time.Second)
+	tc.send(t, "get meme pin")
+	tc.wait(t, "You pick up a meme pin.", 10*time.Second)
+	tc.wait(t, "You advance Clear the Back Stall to step 4.", 10*time.Second)
+	tc.send(t, "status")
+	tc.wait(t, "XP 59/60 — 33 marks", 10*time.Second)
+
+	// rack → Quiet Aisle → Meme Market; Casey's presence (either in
+	// the arrival block or on her patrol arrival within one 20 s
+	// cycle) pins the talk step — `talk casey` draws her reply and
+	// completes the commission (+20 lands here).
+	tc.send(t, "go south")
+	tc.wait(t, "You go south.", 10*time.Second)
+	tc.wait(t, "\r\n\r\nThe Quiet Aisle", 10*time.Second)
+	tc.send(t, "go south")
+	tc.wait(t, "You go south.", 10*time.Second)
+	tc.wait(t, "\r\n\r\nThe Meme Market", 10*time.Second)
+	tc.waitAny(t, 30*time.Second, "Also here: Casey, the stall keeper", "Casey, the stall keeper arrives.")
+	tc.send(t, "talk casey")
+	tc.wait(t, `Casey, the stall keeper says, "Walk the Quiet Aisle to the Back Stall, break the lag slug, and bring back a meme pin. That is the commission."`, 10*time.Second)
+	tc.wait(t, "You complete Clear the Back Stall. (+20 marks)", 10*time.Second)
 	tc.send(t, "status")
 	tc.wait(t, "XP 59/60 — 53 marks", 10*time.Second)
 
-	// rack → Cold Aisle → Cage Row → Patch Panel → Cut → Local Loop →
-	// Trunk → gate → exchange; the jumper sells for 10.
+	// Meme Market → Patch Panel → Cut → Local Loop → Trunk → gate →
+	// exchange; the meme pin sells for 10.
 	for _, step := range []struct{ dir, block string }{
-		{"south", "\r\n\r\nThe Cold Aisle"},
-		{"south", "\r\n\r\nThe Cage Row"},
-		{"west", "\r\n\r\nThe Patch Panel"},
-		{"west", "\r\n\r\nThe Cut"},
-		{"west", "\r\n\r\nThe Local Loop"},
-		{"west", "\r\n\r\nThe Trunk"},
-		{"south", "\r\n\r\nThe Gate"},
+		{"west", "\r\n\r\nMarket Gate"},
+		{"west", "\r\n\r\nThe Roadworks"},
+		{"west", "\r\n\r\nLoop Street"},
+		{"west", "\r\n\r\nThe Crossroads"},
+		{"south", "\r\n\r\nThe Town Gate"},
 		{"south", "\r\n\r\nThe Exchange"},
 	} {
 		tc.send(t, "go "+step.dir)
@@ -929,11 +1003,11 @@ func sliceArea6Text(t *testing.T, tc *sliceText) {
 		tc.wait(t, step.block, 10*time.Second)
 	}
 	tc.wait(t, `On the looking glass: "acceptance run" — slice-runner.`, 10*time.Second)
-	tc.send(t, "sell jumper")
-	tc.wait(t, "You sell a jumper for 10 marks.", 10*time.Second)
+	tc.send(t, "sell meme pin")
+	tc.wait(t, "You sell a meme pin for 10 marks.", 10*time.Second)
 	tc.send(t, "list")
-	tc.wait(t, "The broker buys: a brass tag (5 marks), a prefix (8 marks), a jumper (10 marks), a keepalive (5 marks).", 10*time.Second)
-	tc.wait(t, "The broker sells: a brass tag (5 marks), a prefix (16 marks), a jumper (20 marks), a keepalive (10 marks).", 10*time.Second)
+	tc.wait(t, "The broker buys: a brass tag (5 marks), a lost label (8 marks), a meme pin (10 marks), a cookie (5 marks).", 10*time.Second)
+	tc.wait(t, "The broker sells: a brass tag (5 marks), a lost label (16 marks), a meme pin (20 marks), a cookie (10 marks).", 10*time.Second)
 	tc.send(t, "status")
 	tc.wait(t, "XP 59/60", 10*time.Second)
 	tc.wait(t, "— 63 marks", 10*time.Second) // 5 + 8 + 10 + both 20s
@@ -950,36 +1024,50 @@ func sliceArea6WS(t *testing.T, wc *sliceWS) {
 		if attempt > 0 {
 			wc.walkToRack(t, false)
 		}
-		wc.sendInput(t, "attack a hot-aisle crawler")
-		if wc.waitAnyLine(t, 75*time.Second, "a hot-aisle crawler is dead.", "You are dead.") == "a hot-aisle crawler is dead." {
+		wc.sendInput(t, "attack a lag slug")
+		if wc.waitAnyLine(t, 75*time.Second, "a lag slug is dead.", "You are dead.") == "a lag slug is dead." {
 			break
 		}
 		wc.waitLine(t, "You return to the lattice at The Exchange.", 90*time.Second)
 	}
 	wc.waitLine(t, "You gain 18 XP. (total 59)", 10*time.Second)
-	wc.waitLine(t, "a hot-aisle crawler drops a jumper.", 10*time.Second)
+	wc.waitLine(t, "a lag slug drops a meme pin.", 10*time.Second)
 	// The kill step's advance rides the killing-blow round after
 	// the drop (§4.14.1–2 emission order), never on a lost retry.
-	wc.waitLine(t, "You advance Clear the Rack to step 3.", 10*time.Second)
+	wc.waitLine(t, "You advance Clear the Back Stall to step 3.", 10*time.Second)
 
-	// marks before/after the reward (text twin): 33 → 53 on the
-	// acquire fire, 63 once the jumper sells.
+	// marks before/after the reward (text twin): 33 stays through the
+	// acquire (M6 row 6 advances to the talk step), 53 once Casey
+	// completes it, 63 once the meme pin sells.
 	wc.sendInput(t, "status")
 	wc.waitLine(t, "XP 59/60 — 33 marks", 10*time.Second)
-	wc.sendInput(t, "get jumper")
-	wc.waitLine(t, "You pick up a jumper.", 10*time.Second)
-	wc.waitLine(t, "You complete Clear the Rack. (+20 marks)", 10*time.Second)
+	wc.sendInput(t, "get meme pin")
+	wc.waitLine(t, "You pick up a meme pin.", 10*time.Second)
+	wc.waitLine(t, "You advance Clear the Back Stall to step 4.", 10*time.Second)
+	wc.sendInput(t, "status")
+	wc.waitLine(t, "XP 59/60 — 33 marks", 10*time.Second)
+
+	// rack → Quiet Aisle → Meme Market, Casey pinned present, the
+	// talk step completed (text twin of the block above).
+	wc.sendInput(t, "go south")
+	wc.waitLine(t, "You go south.", 10*time.Second)
+	wc.waitLine(t, "\n\nThe Quiet Aisle", 10*time.Second)
+	wc.sendInput(t, "go south")
+	wc.waitLine(t, "You go south.", 10*time.Second)
+	wc.waitLine(t, "\n\nThe Meme Market", 10*time.Second)
+	wc.waitAnyLine(t, 30*time.Second, "Also here: Casey, the stall keeper", "Casey, the stall keeper arrives.")
+	wc.sendInput(t, "talk casey")
+	wc.waitLine(t, `Casey, the stall keeper says, "Walk the Quiet Aisle to the Back Stall, break the lag slug, and bring back a meme pin. That is the commission."`, 10*time.Second)
+	wc.waitLine(t, "You complete Clear the Back Stall. (+20 marks)", 10*time.Second)
 	wc.sendInput(t, "status")
 	wc.waitLine(t, "XP 59/60 — 53 marks", 10*time.Second)
 
 	for _, step := range []struct{ dir, block string }{
-		{"south", "\n\nThe Cold Aisle"},
-		{"south", "\n\nThe Cage Row"},
-		{"west", "\n\nThe Patch Panel"},
-		{"west", "\n\nThe Cut"},
-		{"west", "\n\nThe Local Loop"},
-		{"west", "\n\nThe Trunk"},
-		{"south", "\n\nThe Gate"},
+		{"west", "\n\nMarket Gate"},
+		{"west", "\n\nThe Roadworks"},
+		{"west", "\n\nLoop Street"},
+		{"west", "\n\nThe Crossroads"},
+		{"south", "\n\nThe Town Gate"},
 		{"south", "\n\nThe Exchange"},
 	} {
 		wc.sendInput(t, "go "+step.dir)
@@ -987,11 +1075,11 @@ func sliceArea6WS(t *testing.T, wc *sliceWS) {
 		wc.waitLine(t, step.block, 10*time.Second)
 	}
 	wc.waitLine(t, `On the looking glass: "ws acceptance run" — ws-runner.`, 10*time.Second)
-	wc.sendInput(t, "sell jumper")
-	wc.waitLine(t, "You sell a jumper for 10 marks.", 10*time.Second)
+	wc.sendInput(t, "sell meme pin")
+	wc.waitLine(t, "You sell a meme pin for 10 marks.", 10*time.Second)
 	wc.sendInput(t, "list")
-	wc.waitLine(t, "The broker buys: a brass tag (5 marks), a prefix (8 marks), a jumper (10 marks), a keepalive (5 marks).", 10*time.Second)
-	wc.waitLine(t, "The broker sells: a brass tag (5 marks), a prefix (16 marks), a jumper (20 marks), a keepalive (10 marks).", 10*time.Second)
+	wc.waitLine(t, "The broker buys: a brass tag (5 marks), a lost label (8 marks), a meme pin (10 marks), a cookie (5 marks).", 10*time.Second)
+	wc.waitLine(t, "The broker sells: a brass tag (5 marks), a lost label (16 marks), a meme pin (20 marks), a cookie (10 marks).", 10*time.Second)
 	wc.sendInput(t, "status")
 	wc.waitLine(t, "XP 59/60", 10*time.Second)
 	wc.waitLine(t, "— 63 marks", 10*time.Second) // 5 + 8 + 10 + both 20s
@@ -1002,27 +1090,27 @@ func sliceArea6WS(t *testing.T, wc *sliceWS) {
 // walkToStub walks exchange → gate → Trunk → Stub with the script's
 // original first-visit pins: each arrival delivers the §5.5 block
 // behind the arrival line ("You go <dir>.", one blank, the block),
-// `look` re-renders it, and the Stub block carries the bogon. Used to
+// `look` re-renders it, and the Stub block carries the spam blob. Used to
 // open the run's first fight and to re-walk after a respawn — the
-// bogon is always home, so every pin holds on every visit.
+// spam blob is always home, so every pin holds on every visit.
 func (tc *sliceText) walkToStub(t *testing.T) {
 	t.Helper()
 	tc.send(t, "go north")
 	tc.wait(t, "You go north.", 10*time.Second)
-	tc.wait(t, "\r\n\r\nThe Gate", 10*time.Second)
+	tc.wait(t, "\r\n\r\nThe Town Gate", 10*time.Second)
 	tc.send(t, "look")
-	tc.wait(t, "The Gate", 10*time.Second)
+	tc.wait(t, "The Town Gate", 10*time.Second)
 	tc.send(t, "go north")
 	tc.wait(t, "You go north.", 10*time.Second)
-	tc.wait(t, "\r\n\r\nThe Trunk", 10*time.Second)
+	tc.wait(t, "\r\n\r\nThe Crossroads", 10*time.Second)
 	tc.send(t, "look")
-	tc.wait(t, "The Trunk", 10*time.Second)
+	tc.wait(t, "The Crossroads", 10*time.Second)
 	tc.send(t, "go west")
 	tc.wait(t, "You go west.", 10*time.Second)
-	tc.wait(t, "\r\n\r\nThe Stub", 10*time.Second)
-	tc.wait(t, "Also here: a bogon.", 10*time.Second)
+	tc.wait(t, "\r\n\r\nThe Cul-de-sac", 10*time.Second)
+	tc.wait(t, "Also here: a spam blob.", 10*time.Second)
 	tc.send(t, "look")
-	tc.wait(t, "The Stub", 10*time.Second)
+	tc.wait(t, "The Cul-de-sac", 10*time.Second)
 }
 
 // walkToCut re-walks exchange → gate → Trunk → Local Loop → Cut after
@@ -1032,18 +1120,18 @@ func (tc *sliceText) walkToStub(t *testing.T) {
 func (tc *sliceText) walkToCut(t *testing.T) {
 	t.Helper()
 	for _, step := range []struct{ dir, block string }{
-		{"north", "\r\n\r\nThe Gate"},
-		{"north", "\r\n\r\nThe Trunk"},
-		{"east", "\r\n\r\nThe Local Loop"},
-		{"east", "\r\n\r\nThe Cut"},
+		{"north", "\r\n\r\nThe Town Gate"},
+		{"north", "\r\n\r\nThe Crossroads"},
+		{"east", "\r\n\r\nLoop Street"},
+		{"east", "\r\n\r\nThe Roadworks"},
 	} {
 		tc.send(t, "go "+step.dir)
 		tc.wait(t, "You go "+step.dir+".", 10*time.Second)
 		tc.wait(t, step.block, 10*time.Second)
 	}
-	tc.wait(t, "Also here: a line-tapper.", 10*time.Second)
+	tc.wait(t, "Also here: a reply troll.", 10*time.Second)
 	tc.send(t, "look")
-	tc.wait(t, "The Cut", 10*time.Second)
+	tc.wait(t, "The Roadworks", 10*time.Second)
 }
 
 // walkToStub is the WS twin (blocks join with "\n").
@@ -1051,38 +1139,38 @@ func (wc *sliceWS) walkToStub(t *testing.T) {
 	t.Helper()
 	wc.sendInput(t, "go north")
 	wc.waitLine(t, "You go north.", 10*time.Second)
-	wc.waitLine(t, "\n\nThe Gate", 10*time.Second)
+	wc.waitLine(t, "\n\nThe Town Gate", 10*time.Second)
 	wc.sendInput(t, "look")
-	wc.waitLine(t, "The Gate", 10*time.Second)
+	wc.waitLine(t, "The Town Gate", 10*time.Second)
 	wc.sendInput(t, "go north")
 	wc.waitLine(t, "You go north.", 10*time.Second)
-	wc.waitLine(t, "\n\nThe Trunk", 10*time.Second)
+	wc.waitLine(t, "\n\nThe Crossroads", 10*time.Second)
 	wc.sendInput(t, "look")
-	wc.waitLine(t, "The Trunk", 10*time.Second)
+	wc.waitLine(t, "The Crossroads", 10*time.Second)
 	wc.sendInput(t, "go west")
 	wc.waitLine(t, "You go west.", 10*time.Second)
-	wc.waitLine(t, "\n\nThe Stub", 10*time.Second)
-	wc.waitLine(t, "Also here: a bogon.", 10*time.Second)
+	wc.waitLine(t, "\n\nThe Cul-de-sac", 10*time.Second)
+	wc.waitLine(t, "Also here: a spam blob.", 10*time.Second)
 	wc.sendInput(t, "look")
-	wc.waitLine(t, "The Stub", 10*time.Second)
+	wc.waitLine(t, "The Cul-de-sac", 10*time.Second)
 }
 
 // walkToCut is the WS twin of walkToCut.
 func (wc *sliceWS) walkToCut(t *testing.T) {
 	t.Helper()
 	for _, step := range []struct{ dir, block string }{
-		{"north", "\n\nThe Gate"},
-		{"north", "\n\nThe Trunk"},
-		{"east", "\n\nThe Local Loop"},
-		{"east", "\n\nThe Cut"},
+		{"north", "\n\nThe Town Gate"},
+		{"north", "\n\nThe Crossroads"},
+		{"east", "\n\nLoop Street"},
+		{"east", "\n\nThe Roadworks"},
 	} {
 		wc.sendInput(t, "go "+step.dir)
 		wc.waitLine(t, "You go "+step.dir+".", 10*time.Second)
 		wc.waitLine(t, step.block, 10*time.Second)
 	}
-	wc.waitLine(t, "Also here: a line-tapper.", 10*time.Second)
+	wc.waitLine(t, "Also here: a reply troll.", 10*time.Second)
 	wc.sendInput(t, "look")
-	wc.waitLine(t, "The Cut", 10*time.Second)
+	wc.waitLine(t, "The Roadworks", 10*time.Second)
 }
 
 // --- the two passes ----------------------------------------------------------
@@ -1129,21 +1217,21 @@ func sliceTextPass(t *testing.T, sv *sliceServe) {
 	// §5.5 block + look pins (and serves the respawn re-walk).
 	tc.walkToStub(t)
 
-	// The bogon (10 HP): bounded death-retry (041 flapper pattern) —
+	// The spam blob (10 HP): bounded death-retry (041 flapper pattern) —
 	// a rare seed streak can kill the player here (045's observed
-	// flake); a death costs only the 60 s respawn and the bogon keeps
+	// flake); a death costs only the 60 s respawn and the spam blob keeps
 	// its damage. XP/status pins are stable across retries: the kill
 	// always lands at total 6.
 	for attempt := 0; ; attempt++ {
 		if attempt >= 4 {
-			t.Fatalf("bogon survived %d engagements", attempt)
+			t.Fatalf("spam blob survived %d engagements", attempt)
 		}
 		if attempt > 0 {
 			tc.walkToStub(t)
 		}
-		tc.send(t, "attack a bogon")
-		tc.wait(t, "You attack a bogon.", 10*time.Second)
-		if tc.waitAny(t, 30*time.Second, "a bogon is dead.", "You are dead.") == "a bogon is dead." {
+		tc.send(t, "attack a spam blob")
+		tc.wait(t, "You attack a spam blob.", 10*time.Second)
+		if tc.waitAny(t, 30*time.Second, "a spam blob is dead.", "You are dead.") == "a spam blob is dead." {
 			break
 		}
 		tc.wait(t, "You return to the lattice at The Exchange.", 90*time.Second)
@@ -1152,9 +1240,9 @@ func sliceTextPass(t *testing.T, sv *sliceServe) {
 	tc.send(t, "status")
 	tc.wait(t, "XP 6/20", 10*time.Second)
 
-	// spur → backbone → loop → cut, the line-tapper (16 HP): 14 XP,
+	// spur → backbone → loop → cut, the reply troll (16 HP): 14 XP,
 	// the level-up, and the brass-token drop — the slice's only one.
-	// Same bounded death-retry as the bogon; a retry re-walks from
+	// Same bounded death-retry as the spam blob; a retry re-walks from
 	// the Exchange (walkToCut).
 	tc.send(t, "go east")
 	tc.wait(t, "You go east.", 10*time.Second)
@@ -1162,27 +1250,27 @@ func sliceTextPass(t *testing.T, sv *sliceServe) {
 	tc.wait(t, "You go east.", 10*time.Second)
 	tc.send(t, "go east")
 	tc.wait(t, "You go east.", 10*time.Second)
-	tc.wait(t, "\r\n\r\nThe Cut", 10*time.Second)
-	tc.wait(t, "Also here: a line-tapper.", 10*time.Second)
+	tc.wait(t, "\r\n\r\nThe Roadworks", 10*time.Second)
+	tc.wait(t, "Also here: a reply troll.", 10*time.Second)
 	tc.send(t, "look")
-	tc.wait(t, "The Cut", 10*time.Second)
+	tc.wait(t, "The Roadworks", 10*time.Second)
 	for attempt := 0; ; attempt++ {
 		if attempt >= 4 {
-			t.Fatalf("line-tapper survived %d engagements", attempt)
+			t.Fatalf("reply troll survived %d engagements", attempt)
 		}
 		if attempt > 0 {
 			tc.walkToCut(t)
 		}
-		tc.send(t, "attack a line-tapper")
-		tc.wait(t, "You attack a line-tapper.", 10*time.Second)
-		if tc.waitAny(t, 30*time.Second, "a line-tapper is dead.", "You are dead.") == "a line-tapper is dead." {
+		tc.send(t, "attack a reply troll")
+		tc.wait(t, "You attack a reply troll.", 10*time.Second)
+		if tc.waitAny(t, 30*time.Second, "a reply troll is dead.", "You are dead.") == "a reply troll is dead." {
 			break
 		}
 		tc.wait(t, "You return to the lattice at The Exchange.", 90*time.Second)
 	}
 	tc.wait(t, "You gain 14 XP. (total 20)", 10*time.Second)
 	tc.wait(t, "You reach level 2.", 10*time.Second)
-	tc.wait(t, "a line-tapper drops a brass tag.", 10*time.Second)
+	tc.wait(t, "a reply troll drops a brass tag.", 10*time.Second)
 
 	// The §3.3 example picks the drop up (C2, owner-notes T02: the
 	// fuller "get brass token" phrase resolves too now).
@@ -1204,13 +1292,13 @@ func sliceTextPass(t *testing.T, sv *sliceServe) {
 
 	// The broker buys the tag for 5 marks; the list line is the
 	// re-pinned template over the post-036 item name — the catalog
-	// now also carries area 5's prefix (value 8). Status shows the
+	// now also carries area 5's lost label (value 8). Status shows the
 	// levelled character.
 	tc.send(t, "sell brass")
 	tc.wait(t, "You sell a brass tag for 5 marks.", 10*time.Second)
 	tc.send(t, "list")
-	tc.wait(t, "The broker buys: a brass tag (5 marks), a prefix (8 marks), a jumper (10 marks), a keepalive (5 marks).", 10*time.Second)
-	tc.wait(t, "The broker sells: a brass tag (5 marks), a prefix (16 marks), a jumper (20 marks), a keepalive (10 marks).", 10*time.Second)
+	tc.wait(t, "The broker buys: a brass tag (5 marks), a lost label (8 marks), a meme pin (10 marks), a cookie (5 marks).", 10*time.Second)
+	tc.wait(t, "The broker sells: a brass tag (5 marks), a lost label (16 marks), a meme pin (20 marks), a cookie (10 marks).", 10*time.Second)
 	tc.send(t, "status")
 	tc.wait(t, "XP 20/40", 10*time.Second)
 
@@ -1287,17 +1375,17 @@ func sliceWSPass(t *testing.T, sv *sliceServe) {
 
 	// Bounded death-retry (041 flapper pattern): a rare seed streak
 	// can kill the player here; a death costs only the 60 s respawn
-	// and the bogon keeps its damage. XP pins are retry-stable.
+	// and the spam blob keeps its damage. XP pins are retry-stable.
 	for attempt := 0; ; attempt++ {
 		if attempt >= 4 {
-			t.Fatalf("bogon survived %d engagements", attempt)
+			t.Fatalf("spam blob survived %d engagements", attempt)
 		}
 		if attempt > 0 {
 			wc.walkToStub(t)
 		}
-		wc.sendInput(t, "attack a bogon")
-		wc.waitLine(t, "You attack a bogon.", 10*time.Second)
-		if wc.waitAnyLine(t, 30*time.Second, "a bogon is dead.", "You are dead.") == "a bogon is dead." {
+		wc.sendInput(t, "attack a spam blob")
+		wc.waitLine(t, "You attack a spam blob.", 10*time.Second)
+		if wc.waitAnyLine(t, 30*time.Second, "a spam blob is dead.", "You are dead.") == "a spam blob is dead." {
 			break
 		}
 		wc.waitLine(t, "You return to the lattice at The Exchange.", 90*time.Second)
@@ -1314,27 +1402,27 @@ func sliceWSPass(t *testing.T, sv *sliceServe) {
 	wc.waitLine(t, "You go east.", 10*time.Second)
 	wc.sendInput(t, "go east")
 	wc.waitLine(t, "You go east.", 10*time.Second)
-	wc.waitLine(t, "\n\nThe Cut", 10*time.Second)
-	wc.waitLine(t, "Also here: a line-tapper.", 10*time.Second)
+	wc.waitLine(t, "\n\nThe Roadworks", 10*time.Second)
+	wc.waitLine(t, "Also here: a reply troll.", 10*time.Second)
 	wc.sendInput(t, "look")
-	wc.waitLine(t, "The Cut", 10*time.Second)
+	wc.waitLine(t, "The Roadworks", 10*time.Second)
 	for attempt := 0; ; attempt++ {
 		if attempt >= 4 {
-			t.Fatalf("line-tapper survived %d engagements", attempt)
+			t.Fatalf("reply troll survived %d engagements", attempt)
 		}
 		if attempt > 0 {
 			wc.walkToCut(t)
 		}
-		wc.sendInput(t, "attack a line-tapper")
-		wc.waitLine(t, "You attack a line-tapper.", 10*time.Second)
-		if wc.waitAnyLine(t, 30*time.Second, "a line-tapper is dead.", "You are dead.") == "a line-tapper is dead." {
+		wc.sendInput(t, "attack a reply troll")
+		wc.waitLine(t, "You attack a reply troll.", 10*time.Second)
+		if wc.waitAnyLine(t, 30*time.Second, "a reply troll is dead.", "You are dead.") == "a reply troll is dead." {
 			break
 		}
 		wc.waitLine(t, "You return to the lattice at The Exchange.", 90*time.Second)
 	}
 	wc.waitLine(t, "You gain 14 XP. (total 20)", 10*time.Second)
 	wc.waitLine(t, "You reach level 2.", 10*time.Second)
-	wc.waitLine(t, "a line-tapper drops a brass tag.", 10*time.Second)
+	wc.waitLine(t, "a reply troll drops a brass tag.", 10*time.Second)
 	wc.sendInput(t, "get brass")
 	wc.waitLine(t, "You pick up a brass tag.", 10*time.Second)
 
@@ -1352,8 +1440,8 @@ func sliceWSPass(t *testing.T, sv *sliceServe) {
 	wc.sendInput(t, "sell brass")
 	wc.waitLine(t, "You sell a brass tag for 5 marks.", 10*time.Second)
 	wc.sendInput(t, "list")
-	wc.waitLine(t, "The broker buys: a brass tag (5 marks), a prefix (8 marks), a jumper (10 marks), a keepalive (5 marks).", 10*time.Second)
-	wc.waitLine(t, "The broker sells: a brass tag (5 marks), a prefix (16 marks), a jumper (20 marks), a keepalive (10 marks).", 10*time.Second)
+	wc.waitLine(t, "The broker buys: a brass tag (5 marks), a lost label (8 marks), a meme pin (10 marks), a cookie (5 marks).", 10*time.Second)
+	wc.waitLine(t, "The broker sells: a brass tag (5 marks), a lost label (16 marks), a meme pin (20 marks), a cookie (10 marks).", 10*time.Second)
 	wc.sendInput(t, "status")
 	wc.waitLine(t, "XP 20/40", 10*time.Second)
 

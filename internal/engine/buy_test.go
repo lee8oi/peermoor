@@ -475,18 +475,18 @@ func TestShippedKeepaliveOfferedAtPrice(t *testing.T) {
 	alice.Marks = 25
 
 	// Bare `buy` lists every offered ware at price-else-value;
-	// keepalive appears at its authored price 10.
+	// the cookie appears at its authored price 10.
 	runLine(t, e, sink, "buy")
 	got := <-sink.C()
 	if got.Refusal != "" || len(got.Lines) != 1 {
 		t.Fatalf("bare buy = %+v, want the listing line", got)
 	}
-	if !strings.Contains(got.Lines[0], "a keepalive (10 marks)") {
-		t.Errorf("listing = %q, want a keepalive (10 marks)", got.Lines[0])
+	if !strings.Contains(got.Lines[0], "a cookie (10 marks)") {
+		t.Errorf("listing = %q, want a cookie (10 marks)", got.Lines[0])
 	}
 
 	// Purchase: 10 marks leave, one instance lands in the hold.
-	runLine(t, e, sink, "buy keepalive")
+	runLine(t, e, sink, "buy cookie")
 	ev1 := firstEvent(t, sink)
 	if ev1.Type != event.TypeShopTransaction ||
 		ev1.Data["itemtype"] != "keepalive" || ev1.Data["price"] != 10 ||
@@ -509,7 +509,7 @@ func TestShippedKeepaliveOfferedAtPrice(t *testing.T) {
 
 	// Owner direction 2026-12-30: keepalive is stackable — a second
 	// purchase merges into the held stack (one record, qty 2).
-	runLine(t, e, sink, "buy keepalive")
+	runLine(t, e, sink, "buy cookie")
 	firstEvent(t, sink) // shop.transaction
 	firstEvent(t, sink) // item.acquired
 	if alice.Marks != 5 {

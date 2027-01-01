@@ -185,6 +185,28 @@ func (e *Engine) newItemID() string {
 	}
 }
 
+// newSeedItemID is the boot-time twin of newItemID for M5 Item 0's
+// seedRoomItems: same it_<16 hex> shape (§4.14.2), collision-checked
+// against the state's live items — it runs inside New, before the
+// engine (and its RNG) exists.
+func newSeedItemID(st *store.State) string {
+	for {
+		var b [8]byte
+		_, _ = rand.Read(b[:])
+		id := "it_" + hex.EncodeToString(b[:])
+		free := true
+		for i := range st.Items {
+			if st.Items[i].ID == id {
+				free = false
+				break
+			}
+		}
+		if free {
+			return id
+		}
+	}
+}
+
 // foldASCIIName lower-cases A–Z in place (the §4.12.2 grammar is
 // ASCII; non-ASCII bytes pass through and fail validation). Storage
 // stays lowercase, matching §5.4's "names are lowercase display

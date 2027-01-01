@@ -2,33 +2,40 @@
   {
     "id": "brass-token",
     "name": "a brass tag",
-    "description": "A brass tag from the Cut. The broker buys it.",
+    "description": "A small brass tag from The Roadworks. The broker buys it.",
     "value": 5,
     "stackable": true
   },
   {
     "id": "prefix",
-    "name": "a prefix",
-    "description": "A prefix from the Leak. The broker buys it.",
+    "name": "a lost label",
+    "description": "A label peeled off a lost post in Comment Alley. The broker buys it.",
     "value": 8,
     "price": 16
   },
   {
     "id": "jumper",
-    "name": "a jumper",
-    "description": "A jumper from The Rack. The broker buys it.",
+    "name": "a meme pin",
+    "description": "A pin shaped like a very old joke, dropped by the lag slug.",
     "value": 10,
     "price": 20
   },
   {
     "id": "keepalive",
-    "name": "a keepalive",
-    "description": "A kit that keeps you alive. The broker sells it.",
+    "name": "a cookie",
+    "description": "A cookie that restores 10 HP. The broker sells it.",
     "value": 5,
     "price": 10,
     "behaviour": "consumable",
     "effect": "hp",
     "amount": 10,
     "stackable": true
+  },
+  {
+    "id": "toolbox",
+    "name": "a toolbox",
+    "description": "A dented steel toolbox with a proud dent in the lid. It holds things, which is rather the point.",
+    "behaviour": "container",
+    "capacity": 3
   }
 ]

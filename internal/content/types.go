@@ -106,6 +106,27 @@ type Room struct {
 	// reads (D4 §3.11, §7.2): keyword single word (direction words
 	// refused by §7.5 rule 8), non-empty text. Absent = none.
 	Extra map[string]string `json:"extra,omitempty"`
+	// Items is the M6 static room-item placement (M5 Item 0 extended
+	// 2026-12-31): entries seed idempotently at engine start beside
+	// seedNPCs (seedRoomItems). Each entry is {type, in?} — type is
+	// an itemtype id placed on this room's ground; in, when present,
+	// names a container itemtype placed by the same room's list and
+	// seeds inside that container's minted instance instead (the M6
+	// Item 0 container-contents shape). Absent = no placement. Every
+	// type must name an existing itemtype (§7.5 rule 3 reference
+	// check); an in target must be a ground placement in the same
+	// room's list whose itemtype is a container.
+	Items []RoomItem `json:"items,omitempty"`
+}
+
+// RoomItem is one static room-item placement entry (M6 Item 0): Type
+// is the itemtype id seeded onto the room's ground; In, when set,
+// names a container itemtype placed by the same room's list — the
+// entry seeds inside that container's minted instance with Holder set
+// to the container's instance id (store.Item.Holder's item-id form).
+type RoomItem struct {
+	Type string `json:"type"`
+	In   string `json:"in,omitempty"`
 }
 
 // Itemtype is the portable-thing template: on a room's ground or in a

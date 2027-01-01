@@ -6,7 +6,7 @@
     "kind": "exchange",
     "x": 0,
     "y": 0,
-    "description": "You stand in a brick square. The broker keeps a stall against the wall. The looking glass hangs beside the notice board. The Gate lies north.",
+    "description": "Town square and hub. The broker's stall, the looking glass, the notice board. The Town Gate lies north.",
     "exits": [
       { "direction": "north", "target": "gate", "state": "announced" }
     ],
@@ -14,12 +14,12 @@
   },
   {
     "id": "gate",
-    "name": "The Gate",
+    "name": "The Town Gate",
     "realm": "peermoor",
     "kind": "gate",
     "x": 0,
     "y": 1,
-    "description": "You stand at the border of the realm. Two posts flank the road. The Exchange lies south. The Trunk runs north into unpeered ground.",
+    "description": "The arch between the square and the streets, with a welcome sign and a chalkboard of arrivals. The Exchange lies south.",
     "exits": [
       { "direction": "south", "target": "exchange", "state": "announced" },
       { "direction": "north", "target": "backbone", "state": "announced" }
@@ -28,11 +28,11 @@
   },
   {
     "id": "backbone",
-    "name": "The Trunk",
+    "name": "The Crossroads",
     "kind": "route",
     "x": 0,
     "y": 2,
-    "description": "You stand at the splice where the three runs are joined. A conduit follows the pole route past slack coils and a repeater hut. The Gate lies south. The Stub lies west. The Local Loop lies east. The Routing Table lies north.",
+    "description": "Where the main streets meet, with a signpost pointing to every neighborhood. The Town Gate lies south. The Cul-de-sac lies west. Loop Street lies east. Forum Square lies north.",
     "exits": [
       { "direction": "south", "target": "gate", "state": "announced" },
       { "direction": "west", "target": "spur", "state": "announced" },
@@ -42,22 +42,22 @@
   },
   {
     "id": "spur",
-    "name": "The Stub",
+    "name": "The Cul-de-sac",
     "kind": "wild",
     "x": -1,
     "y": 2,
-    "description": "You stand at the end of the Stub, one link off the Trunk. A cache box hangs on a pole, its door open. The Trunk lies east.",
+    "description": "A quiet dead-end lane with a lost-and-found box whose lid never stays shut. Home of a spam blob. The Crossroads lies east.",
     "exits": [
       { "direction": "east", "target": "backbone", "state": "announced" }
     ]
   },
   {
     "id": "loop",
-    "name": "The Local Loop",
+    "name": "Loop Street",
     "kind": "route",
     "x": 1,
     "y": 2,
-    "description": "You stand at the cross-connect where the loop divides. A pedestal marks the junction. The Trunk lies west. The Cable Yard lies north. The Cut lies east.",
+    "description": "A street that curves around the block, lined with windows where group chats glow. The Crossroads lies west. The Prop Shed lies north. The Roadworks lies east.",
     "exits": [
       { "direction": "west", "target": "backbone", "state": "announced" },
       { "direction": "north", "target": "yard", "state": "announced" },
@@ -66,22 +66,22 @@
   },
   {
     "id": "yard",
-    "name": "The Cable Yard",
+    "name": "The Prop Shed",
     "kind": "wild",
     "x": 1,
     "y": 3,
-    "description": "You stand in the cable yard. Drums and coils are stacked under a shed; a fence closes three sides. The Local Loop lies south.",
+    "description": "A shed stacked with spare signs, banners and backdrops left by creators. Loop Street lies south.",
     "exits": [
       { "direction": "south", "target": "loop", "state": "announced" }
     ]
   },
   {
     "id": "cut",
-    "name": "The Cut",
+    "name": "The Roadworks",
     "kind": "wild",
     "x": 2,
     "y": 2,
-    "description": "You stand in the cut where the cable was broken. The severed ends are taped off. The Local Loop lies west. The run continues east to the Patch Panel.",
+    "description": "A street dug up and taped off, where a reply troll hangs around the barriers. Loop Street lies west.",
     "exits": [
       { "direction": "west", "target": "loop", "state": "announced" },
       { "direction": "east", "target": "patch-panel", "state": "announced" }
@@ -89,83 +89,135 @@
   },
   {
     "id": "routing-table",
-    "name": "The Routing Table",
+    "name": "Forum Square",
     "kind": "route",
     "x": 0,
     "y": 3,
-    "description": "You stand at the routing table, a wide board where the routes are kept in order. The Trunk lies south. The Next Hop lies north. The Leak lies west.",
+    "description": "A small square built around a giant community board full of threads. Tracy's home patch. The Crossroads lies south. The Next Corner lies north. Comment Alley lies west.",
     "exits": [
       { "direction": "south", "target": "backbone", "state": "announced" },
       { "direction": "north", "target": "next-hop", "state": "announced" },
       { "direction": "west", "target": "leak", "state": "announced" }
-    ]
+    ],
+    "extra": {
+      "board": "Threads pinned on top, arguments further down, and a note from Mo asking everyone to be nice."
+    }
   },
   {
     "id": "next-hop",
-    "name": "The Next Hop",
+    "name": "The Next Corner",
     "kind": "route",
     "x": 0,
     "y": 4,
-    "description": "You stand at the next hop, a bare junction where the path picks up its next leg. The Routing Table lies south. The Blackhole lies north.",
+    "description": "The corner just past Forum Square, with a bench and a \"you are here\" sign. Forum Square lies south. The Lost Posts lies north.",
     "exits": [
       { "direction": "south", "target": "routing-table", "state": "announced" },
       { "direction": "north", "target": "blackhole", "state": "announced" }
-    ]
+    ],
+    "extra": {
+      "sign": "The sign reads: you are here — comfortably, and with excellent bench access."
+    }
   },
   {
     "id": "leak",
-    "name": "The Leak",
+    "name": "Comment Alley",
     "kind": "wild",
     "x": -1,
     "y": 3,
-    "description": "You stand in the leak, where a route has escaped its scope. The Routing Table lies east.",
+    "description": "The back alley behind the forum, papered with comments that spilled out of their threads. Forum Square lies east.",
     "exits": [
-      { "direction": "east", "target": "routing-table", "state": "announced" }
+      { "direction": "east", "target": "routing-table", "state": "announced" },
+      { "direction": "north", "target": "thread-garden", "state": "announced" },
+      { "direction": "west", "target": "lost-property-corner", "state": "announced", "door": { "name": "loose panel" } }
     ]
+  },
+  {
+    "id": "thread-garden",
+    "name": "The Thread Garden",
+    "kind": "wild",
+    "x": -1,
+    "y": 4,
+    "description": "Old threads grow here like hedges, pruned by nobody and quoted by everybody. Comment Alley lies south.",
+    "exits": [
+      { "direction": "south", "target": "leak", "state": "announced" }
+    ]
+  },
+  {
+    "id": "lost-property-corner",
+    "name": "Lost Property Corner",
+    "kind": "wild",
+    "x": -2,
+    "y": 3,
+    "description": "A small corner where things that fell off their posts wait patiently to be claimed. Comment Alley lies east.",
+    "exits": [
+      { "direction": "east", "target": "leak", "state": "announced", "door": { "name": "loose panel" } }
+    ],
+    "items": [ { "type": "prefix" } ]
   },
   {
     "id": "blackhole",
-    "name": "The Blackhole",
+    "name": "The Lost Posts",
     "kind": "wild",
     "x": 0,
     "y": 5,
-    "description": "You stand at the blackhole, where traffic goes in and nothing comes out. The Next Hop lies south.",
+    "description": "A dead end where lost posts pile up and nobody can find them again. The Next Corner lies south.",
     "exits": [
       { "direction": "south", "target": "next-hop", "state": "announced" }
-    ]
+    ],
+    "extra": {
+      "pile": "A drift of lost posts, still warm from the keyboard, each one certain it was about to be famous."
+    }
   },
   {
     "id": "patch-panel",
-    "name": "The Patch Panel",
+    "name": "Market Gate",
     "kind": "route",
     "x": 3,
     "y": 2,
-    "description": "You stand at the patch panel, where the run from the Cut lands and is jumpered on. The Cut lies west. The Cage Row lies east.",
+    "description": "The entrance arch to the Meme Market, strung with bunting and sticker samples. The Roadworks lies west. The Meme Market lies east.",
     "exits": [
       { "direction": "west", "target": "cut", "state": "announced" },
       { "direction": "east", "target": "cage-row", "state": "announced" }
-    ]
+    ],
+    "extra": {
+      "bunting": "Rows of little flags, each one a reaction face."
+    }
   },
   {
     "id": "cage-row",
-    "name": "The Cage Row",
+    "name": "The Meme Market",
     "kind": "route",
     "x": 4,
     "y": 2,
-    "description": "You stand in the cage row, the spine of the hall with cages down both sides. The Patch Panel lies west. The Cold Aisle lies north. The PDU lies south.",
+    "description": "A row of stalls selling jokes, stickers and reaction pictures. Casey's patch. Market Gate lies west. The Quiet Aisle lies north. The Power Closet lies south. The Sticker Wall lies east.",
     "exits": [
       { "direction": "west", "target": "patch-panel", "state": "announced" },
       { "direction": "north", "target": "cold-aisle", "state": "announced" },
-      { "direction": "south", "target": "pdu", "state": "announced" }
+      { "direction": "south", "target": "pdu", "state": "announced" },
+      { "direction": "east", "target": "sticker-wall", "state": "announced" }
+    ],
+    "extra": {
+      "stalls": "A row of canvas awnings and hand-lettered signs, with a chalkboard where today's joke gets one last polish."
+    }
+  },
+  {
+    "id": "sticker-wall",
+    "name": "The Sticker Wall",
+    "kind": "wild",
+    "x": 5,
+    "y": 2,
+    "description": "A wall layered thick with stickers people left behind — punchlines, tiny logos and one extremely pleased frog. The Meme Market lies west.",
+    "exits": [
+      { "direction": "west", "target": "cage-row", "state": "announced" }
     ]
   },
   {
     "id": "cold-aisle",
-    "name": "The Cold Aisle",
+    "name": "The Quiet Aisle",
     "kind": "route",
     "x": 4,
     "y": 3,
-    "description": "You stand in the cold aisle, the walkway on the cool side of the racks. The Cage Row lies south. The Rack lies north.",
+    "description": "The calmer aisle behind the loud stalls, with a water cooler and a fan. The Meme Market lies south. The Back Stall lies north.",
     "exits": [
       { "direction": "south", "target": "cage-row", "state": "announced" },
       { "direction": "north", "target": "rack", "state": "announced" }
@@ -173,24 +225,31 @@
   },
   {
     "id": "rack",
-    "name": "The Rack",
+    "name": "The Back Stall",
     "kind": "wild",
     "x": 4,
     "y": 4,
-    "description": "You stand at the rack, one cabinet at the end of the row. The Cold Aisle lies south.",
+    "description": "The last stall at the end of the aisle, where a lag slug has settled in. The Quiet Aisle lies south.",
     "exits": [
       { "direction": "south", "target": "cold-aisle", "state": "announced" }
     ]
   },
   {
     "id": "pdu",
-    "name": "The PDU",
+    "name": "The Power Closet",
     "kind": "wild",
     "x": 4,
     "y": 1,
-    "description": "You stand at the PDU, the power strip that feeds the row. The Cage Row lies north.",
+    "description": "A closet full of extension leads, chargers and one very tangled cable. The Meme Market lies north.",
     "exits": [
       { "direction": "north", "target": "cage-row", "state": "announced" }
+    ],
+    "extra": {
+      "chargers": "Rows of chargers bolted to the wall in colours nobody would pick, each socket labelled in careful handwriting — and one that has never been used by anybody."
+    },
+    "items": [
+      { "type": "toolbox" },
+      { "type": "keepalive", "in": "toolbox" }
     ]
   }
 ]

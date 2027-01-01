@@ -296,7 +296,7 @@ func TestShippedKeepaliveUse(t *testing.T) {
 	// Flat restore: HP 20 + 10 → 30 (MaxHP 30), item gone, one item.used.
 	e.st.Items = append(e.st.Items, store.Item{ID: "i_ka", Itemtype: "keepalive", Holder: "ch_aaa"})
 	alice.HP = 20
-	runLine(t, e, sink, "use keepalive")
+	runLine(t, e, sink, "use cookie")
 	ev := firstEvent(t, sink)
 	if ev.Type != event.TypeItemUsed || ev.Data["itemtype"] != "keepalive" ||
 		ev.Data["effect"] != "hp" || ev.Data["amount"] != 10 {
@@ -312,7 +312,7 @@ func TestShippedKeepaliveUse(t *testing.T) {
 	// Clamp: HP 25 + 10 → 30, not beyond.
 	e.st.Items = append(e.st.Items, store.Item{ID: "i_ka2", Itemtype: "keepalive", Holder: "ch_aaa"})
 	alice.HP = 25
-	runLine(t, e, sink, "use keepalive")
+	runLine(t, e, sink, "use cookie")
 	firstEvent(t, sink)
 	if alice.HP != 30 {
 		t.Errorf("clamped hp = %d, want 30", alice.HP)
@@ -321,7 +321,7 @@ func TestShippedKeepaliveUse(t *testing.T) {
 	// Full: refused with the existing message, item kept.
 	e.st.Items = append(e.st.Items, store.Item{ID: "i_ka3", Itemtype: "keepalive", Holder: "ch_aaa"})
 	alice.HP = 30
-	runLine(t, e, sink, "use keepalive")
+	runLine(t, e, sink, "use cookie")
 	if it := <-sink.C(); it.Refusal != refusalFullHealth || it.Event != nil {
 		t.Errorf("full use = %+v, want %q", it, refusalFullHealth)
 	}
@@ -349,7 +349,7 @@ func TestShippedKeepaliveStackedUse(t *testing.T) {
 
 	e.st.Items = append(e.st.Items, store.Item{ID: "i_ka", Itemtype: "keepalive", Holder: "ch_aaa", Qty: 3})
 	alice.HP = 20
-	runLine(t, e, sink, "use keepalive")
+	runLine(t, e, sink, "use cookie")
 	ev := firstEvent(t, sink)
 	if ev.Type != event.TypeItemUsed || ev.Data["itemtype"] != "keepalive" ||
 		ev.Data["effect"] != "hp" || ev.Data["amount"] != 10 {

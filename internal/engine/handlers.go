@@ -2245,14 +2245,20 @@ func (e *Engine) handleAttack(charID string, p verbs.Parsed) Outcome {
 	// damage 0 AND aggressive false — so the strike refuses before
 	// startCombat: no combat.started, no engagement. A player
 	// instances no chartype (chartypeOf nil), so the PvP path is
-	// untouched. Display: the chart name minus its leading
-	// a/an/the (stripArticle), prefixed with "The " — the prefix
-	// carries the sentence capital ("a traceroute" → "The
-	// traceroute", "the broker" → "The broker").
+	// untouched. Display: the chart name as authored, with "The "
+	// prepended only when stripArticle actually removed a leading
+	// a/an/the — the prefix then carries the sentence capital
+	// ("the broker" → "The broker"); a name with no leading article
+	// passes through ("Tracy, the route runner doesn't fight.").
 	if target, ok := e.st.Characters[p.Target.Character.ID]; ok {
 		if tc := e.chartypeOf(target); tc != nil &&
 			tc.HP == 0 && tc.Damage == 0 && !tc.Aggressive {
-			return Outcome{Refusal: "The " + stripArticle(tc.Name) + " doesn't fight."}
+			stripped := stripArticle(tc.Name)
+			display := tc.Name
+			if stripped != tc.Name {
+				display = "The " + stripped
+			}
+			return Outcome{Refusal: display + " doesn't fight."}
 		}
 	}
 	return Outcome{Events: e.startCombat(charID, p.Target.Character.ID)}
@@ -2701,7 +2707,7 @@ func (e *Engine) handleBuy(charID string, p verbs.Parsed) Outcome {
 // buyQuantityHead splits the §1 quantity head off a `buy` remainder:
 // the first whitespace-delimited token must be all ASCII digits
 // parsing as N ≥ 1 with a non-empty trimmed phrase following — `buy 2
-// keepalive` → (2, "keepalive", true). Every other shape reports
+// cookie` → (2, "cookie", true). Every other shape reports
 // ok=false so handleBuy resolves the whole text byte-identically
 // (bare `buy`, `buy <item>`, `buy 2` — digits with no phrase, `buy 0
 // <phrase>` — N < 1, non-numeric heads, digit overflow). Handler-side

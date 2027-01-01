@@ -263,6 +263,82 @@ func seedNPCs(st *store.State, world *content.World) bool {
 	return created
 }
 
+// seedRoomItems runs at boot beside seedNPCs (M5 Item 0, 2026-12-31;
+// M6 extended the same day for container contents): every room's
+// authored `items` entry gets one record unless an identical record
+// already stands for that room — idempotent across restarts. Entries
+// without `in` seed on the room's ground exactly as M5 did; entries
+// with `in` (M6 Item 0 shape (a)) seed inside the room's own ground
+// copy of the named container — the container is placed first in the
+// same room pass, then the content lands with Holder set to that
+// minted instance's id (store.Item.Holder's item-id form). A save
+// that already carries the copy skips re-adding (saves survive); a
+// fresh record is added when none exists (new content appears on the
+// next boot; a copy the players carried away is restocked the same
+// way — including a content taken out of its container). Returns true
+// if any record was created.
+func seedRoomItems(st *store.State, world *content.World) bool {
+	if st == nil || world == nil {
+		return false
+	}
+	created := false
+	for _, rm := range world.Rooms {
+		// Pass 1: ground placements (the containers first — their
+		// instance ids are the pass-2 holders). ground maps an
+		// itemtype id to this room's ground instance id.
+		ground := map[string]string{}
+		for _, entry := range rm.Items {
+			if entry.In != "" {
+				continue
+			}
+			id := ""
+			for i := range st.Items {
+				it := &st.Items[i]
+				if it.Itemtype == entry.Type && it.Room == rm.ID && it.Holder == "" {
+					id = it.ID
+					break
+				}
+			}
+			if id == "" {
+				id = newSeedItemID(st)
+				st.Items = append(st.Items, store.Item{
+					ID: id, Itemtype: entry.Type, Room: rm.ID,
+				})
+				created = true
+			}
+			if _, ok := ground[entry.Type]; !ok {
+				ground[entry.Type] = id // first ground copy wins
+			}
+		}
+		// Pass 2: contents attach to their container's ground copy.
+		for _, entry := range rm.Items {
+			if entry.In == "" {
+				continue
+			}
+			holder, ok := ground[entry.In]
+			if !ok {
+				continue // unreachable: Load's rule 3 refuses this
+			}
+			exists := false
+			for i := range st.Items {
+				it := &st.Items[i]
+				if it.Itemtype == entry.Type && it.Holder == holder {
+					exists = true
+					break
+				}
+			}
+			if exists {
+				continue // an identical content copy already stands
+			}
+			st.Items = append(st.Items, store.Item{
+				ID: newSeedItemID(st), Itemtype: entry.Type, Holder: holder,
+			})
+			created = true
+		}
+	}
+	return created
+}
+
 // New builds an engine over live state st, the loaded content world,
 // the event log (NewWithNext for a restart), and an optional
 // persistence store (nil disables saving). seed drives the engine RNG
@@ -293,7 +369,12 @@ func New(st *store.State, world *content.World, log *event.Log, persist *store.S
 	// zero-status flash for the first Look. Seeded records mark the
 	// store dirty: the next save (a dirty tick or the final save at
 	// shutdown) persists them.
-	if seedNPCs(st, world) && persist != nil {
+	seeded := seedNPCs(st, world)
+	// M5 Item 0: the room `items` ground placement seeds the same way
+	// (after Load, before the publish — the first snapshot carries
+	// the placed item).
+	seeded = seedRoomItems(st, world) || seeded
+	if seeded && persist != nil {
 		persist.MarkDirty()
 	}
 	// D6a §4.15.4: absent hunger/thirst decode as 0 (omitempty

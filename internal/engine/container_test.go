@@ -202,10 +202,10 @@ func TestLookInContainer(t *testing.T) {
 	}
 }
 
-// D6b §6: the shipped slice has no container — a shipped plain item
-// as the put target refuses That won't hold anything., an unknown item
-// refuses You don't have that., and look in a shipped item refuses the
-// same not-a-container text.
+// D6b §6: the fixture's plain shipped item as the put target refuses
+// That won't hold anything., an unknown item refuses You don't have
+// that., and look in a plain item refuses the same not-a-container
+// text. (M6's shipped toolbox is a container — pinned in m6_test.)
 func TestContainerVerbsRefuseOnShippedItems(t *testing.T) {
 	e := newTestEngine(97)
 	sink := NewSink(8)

@@ -10,8 +10,8 @@
   },
   {
     "id": "road-tramp",
-    "name": "a bogon",
-    "description": "An unallocated drifter that should not be on the table. Found at the end of the Stub.",
+    "name": "a spam blob",
+    "description": "A spam blob loitering at the end of The Cul-de-sac.",
     "hp": 10,
     "damage": 2,
     "xp": 6,
@@ -21,8 +21,8 @@
   },
   {
     "id": "toll-taker",
-    "name": "a line-tapper",
-    "description": "A line-tapper holding the Cut. Drops a brass tag.",
+    "name": "a reply troll",
+    "description": "A reply troll hanging around The Roadworks. Drops a brass tag.",
     "hp": 16,
     "damage": 4,
     "xp": 14,
@@ -33,22 +33,28 @@
   },
   {
     "id": "traceroute",
-    "name": "a traceroute",
-    "description": "A traceroute walking the path in order. Patrols the Routing Table and the Next Hop. Does not fight.",
+    "name": "Tracy, the route runner",
+    "description": "Tracy, the route runner. Patrols Forum Square and The Next Corner. Does not fight.",
     "room": "routing-table",
     "aggressive": false,
     "schedule": ["routing-table", "next-hop"],
+    "ambient": {
+      "every": 1200,
+      "lines": [
+        "Another lost-post notice just went out — if yours went north, it is probably still north."
+      ]
+    },
     "dialogue": [
       {
         "keywords": ["commission", "job"],
-        "response": "Walk the path north through the Next Hop to the Blackhole, break the flapper at the Leak, and bring back a prefix. That is the commission."
+        "response": "Walk the north corner to The Next Corner, break the glitch gremlin in Comment Alley, and bring back a lost label. That is the commission."
       }
     ]
   },
   {
     "id": "stray-ping",
-    "name": "a stray ping",
-    "description": "A stray ping loose on the routing path. Snaps back when struck.",
+    "name": "a pop-up pest",
+    "description": "A pop-up pest bouncing loose in Forum Square. Snaps back when struck.",
     "hp": 8,
     "damage": 2,
     "xp": 5,
@@ -59,8 +65,8 @@
   },
   {
     "id": "flapper",
-    "name": "a flapper",
-    "description": "A route that keeps appearing and disappearing. Holds the Leak. Drops a prefix.",
+    "name": "a glitch gremlin",
+    "description": "A glitch gremlin flickering in and out of Comment Alley. Drops a lost label.",
     "hp": 18,
     "damage": 5,
     "xp": 16,
@@ -71,22 +77,30 @@
   },
   {
     "id": "cage-hand",
-    "name": "a cage hand",
-    "description": "A cage hand working the row. Patrols the Cage Row and the Cold Aisle. Does not fight.",
+    "name": "Casey, the stall keeper",
+    "description": "Casey, the stall keeper. Patrols The Meme Market and The Quiet Aisle. Does not fight.",
     "room": "cage-row",
     "aggressive": false,
     "schedule": ["cage-row", "cold-aisle"],
+    "ambient": {
+      "every": 840,
+      "lines": [
+        "Casey bellows the day's deal: two meme pins for one mark, and no refunds on jokes already laughed at.",
+        "A meme pin changes hands three stalls down. Casey clocks the price and files it away for later.",
+        "Someone tries to haggle. Casey does not move. Neither does the price."
+      ]
+    },
     "dialogue": [
       {
         "keywords": ["commission", "job"],
-        "response": "Walk the cold aisle to the rack, break the crawler, and bring back a jumper. That is the commission."
+        "response": "Walk the Quiet Aisle to the Back Stall, break the lag slug, and bring back a meme pin. That is the commission."
       }
     ]
   },
   {
     "id": "loose-patch",
-    "name": "a loose patch cable",
-    "description": "A loose patch cable trailing across the Cage Row. Lashes back when disturbed.",
+    "name": "a tangled cable",
+    "description": "A tangled cable trailing across The Meme Market. Lashes back when disturbed.",
     "hp": 12,
     "damage": 3,
     "xp": 5,
@@ -96,14 +110,98 @@
   },
   {
     "id": "hot-aisle-crawler",
-    "name": "a hot-aisle crawler",
-    "description": "A crawler that keeps to the hot side of the rack. Holds The Rack. Drops a jumper.",
+    "name": "a lag slug",
+    "description": "A lag slug oozing along the back of the stalls. Holds The Back Stall. Drops a meme pin.",
     "hp": 20,
     "damage": 5,
     "xp": 18,
     "room": "rack",
     "respawn": 60,
     "drops": ["jumper"],
+    "aggressive": true
+  },
+  {
+    "id": "mo-moderator",
+    "name": "Mo, the moderator",
+    "description": "Mo, the moderator. Keeps Forum Square's threads civil. Does not fight.",
+    "hp": 0,
+    "damage": 0,
+    "room": "routing-table",
+    "aggressive": false,
+    "ambient": {
+      "every": 900,
+      "lines": [
+        "A thread wanders past, stamped \"moved\", looking pleased with itself.",
+        "Hydrate, reread, then reply — that is the entire moderation handbook.",
+        "The board is calm today. Mo keeps one hand near the stamp, just in case."
+      ]
+    },
+    "dialogue": [
+      {
+        "keywords": ["nice"],
+        "response": "Nice is the house rule here. Threads behave, people behave, everybody goes home happy."
+      },
+      {
+        "keywords": ["thread", "threads"],
+        "response": "Old threads grow in the garden now; new ones stay on the board until they settle down."
+      },
+      {
+        "keywords": ["moderate", "moderation", "mod"],
+        "response": "Moderation is mostly reading twice and stamping once. Mo's stamp technique is famously even."
+      }
+    ]
+  },
+  {
+    "id": "notification-gnat",
+    "name": "a notification gnat",
+    "description": "A notification gnat zipping around The Next Corner with one tiny red badge it cannot wait to show you.",
+    "hp": 8,
+    "damage": 2,
+    "xp": 5,
+    "room": "next-hop",
+    "respawn": 30,
+    "aggressive": false
+  },
+  {
+    "id": "dex-creator",
+    "name": "Dex, the creator",
+    "description": "Dex, the creator. Keeps the stall displays fresh between builds. Does not fight.",
+    "hp": 0,
+    "damage": 0,
+    "room": "cage-row",
+    "aggressive": false,
+    "ambient": {
+      "every": 960,
+      "lines": [
+        "Dex counts the props again: four out, three back. The fourth has done this before.",
+        "An empty stand waits where a banner should be. Dex writes \"temporary\" on a label.",
+        "Someone borrowed the good backdrop. Dex is being extremely calm about it."
+      ]
+    },
+    "dialogue": [
+      {
+        "keywords": ["prop", "props"],
+        "response": "Props are just sets that learned to walk. Dex keeps three in the shed and one in a back pocket."
+      },
+      {
+        "keywords": ["stall", "stalls"],
+        "response": "Every stall tells a joke in under two seconds. Dex builds the signs that let the joke land."
+      },
+      {
+        "keywords": ["build", "sign", "signs"],
+        "response": "Build by day, restock by lamplight. If the display looks just right, that was probably a Tuesday."
+      }
+    ]
+  },
+  {
+    "id": "clickbait-crab",
+    "name": "a clickbait crab",
+    "description": "A clickbait crab scuttling along the wall, one claw raised, forever about to show you what happened next.",
+    "hp": 18,
+    "damage": 5,
+    "xp": 16,
+    "room": "sticker-wall",
+    "respawn": 60,
     "aggressive": true
   }
 ]

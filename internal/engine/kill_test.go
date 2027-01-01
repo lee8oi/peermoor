@@ -122,8 +122,13 @@ func TestKillRoadTrampGrants6XP(t *testing.T) {
 	if n := len(eventsOf(e.log, event.TypeCharacterLevelUp)); n != 0 {
 		t.Errorf("level_up events = %d, want 0 (6 < 20)", n)
 	}
-	if n := len(e.st.Items); n != 0 {
-		t.Errorf("items = %d, want 0 (the road-tramp's drops list is empty)", n)
+	// The road-tramp drops nothing: the three seeded records stand —
+	// M5's corner label, M6's Power Closet toolbox and the cookie
+	// inside it (M6 Item 0's first container contents).
+	if n := len(e.st.Items); n != 3 {
+		t.Errorf("items = %d, want 3 (the seeded corner label, toolbox and cookie; the road-tramp's drops list is empty)", n)
+	} else if it := e.st.Items[0]; it.Itemtype != "prefix" || it.Room != "lost-property-corner" || it.Holder != "" {
+		t.Errorf("item = %+v, want the seeded prefix on Lost Property Corner's ground", it)
 	}
 
 	// §4.14 order: combat.ended → character.died → xp_gained, the
@@ -150,12 +155,23 @@ func TestKillTollTakerDropsBrassToken(t *testing.T) {
 	if alice.XP != 14 {
 		t.Errorf("alice XP = %d, want 14 (§1.7 toll-taker)", alice.XP)
 	}
-	if len(e.st.Items) != 1 {
-		t.Fatalf("items = %d, want 1 (brass-token)", len(e.st.Items))
+	// Four records: the three M5/M6 seeds (corner label, toolbox,
+	// cookie) + the brass-token drop. Find the drop by itemtype — the
+	// seed appends first, so index 0 is the label.
+	if len(e.st.Items) != 4 {
+		t.Fatalf("items = %d, want 4 (three seeded records + brass-token)", len(e.st.Items))
 	}
-	it := e.st.Items[0]
-	if it.Itemtype != "brass-token" || it.Room != "cut" || it.Holder != "" {
-		t.Errorf("item = %+v, want brass-token on the cut's ground, unheld", it)
+	var it *store.Item
+	for i := range e.st.Items {
+		if e.st.Items[i].Itemtype == "brass-token" {
+			it = &e.st.Items[i]
+		}
+	}
+	if it == nil {
+		t.Fatalf("items = %+v, want the brass-token drop", e.st.Items)
+	}
+	if it.Room != "cut" || it.Holder != "" {
+		t.Errorf("item = %+v, want brass-token on the cut's ground, unheld", *it)
 	}
 	// id shape: it_<16 hex> (§4.14.2, the item twin of ch_/n_).
 	if !strings.HasPrefix(it.ID, "it_") || len(it.ID) != len("it_")+16 {
@@ -354,7 +370,11 @@ func TestPlayerVictimGrantsNoXPOrDrops(t *testing.T) {
 	if n := len(eventsOf(e.log, event.TypeCharacterLevelUp)); n != 0 {
 		t.Errorf("level_up events = %d, want 0", n)
 	}
-	if n := len(e.st.Items); n != 0 {
-		t.Errorf("items = %d, want 0 (players drop nothing)", n)
+	// Players drop nothing: the three seeded records stand (M5's
+	// corner label + M6's toolbox and its cookie).
+	if n := len(e.st.Items); n != 3 {
+		t.Errorf("items = %d, want 3 (players drop nothing; the three seeded records stand)", n)
+	} else if it := e.st.Items[0]; it.Itemtype != "prefix" || it.Room != "lost-property-corner" {
+		t.Errorf("item = %+v, want the seeded prefix on Lost Property Corner's ground", it)
 	}
 }

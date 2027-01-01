@@ -2538,17 +2538,24 @@ func TestAttackPeacefulChartRefused(t *testing.T) {
 
 	// The two never-fight charts, their instances, and the new hp>0
 	// grinding mob — all staged at the cross (the exchange is safe).
+	// M2 names: Tracy/Casey pass through as authored (no leading
+	// article → no "The " prefix); the broker still strips + prefixes.
 	e.world.Chartypes = append(e.world.Chartypes,
-		content.Chartype{ID: "traceroute", Name: "a traceroute", Description: "d"},
+		content.Chartype{ID: "traceroute", Name: "Tracy, the route runner", Description: "d"},
+		content.Chartype{ID: "cage-hand", Name: "Casey, the stall keeper", Description: "d"},
 		content.Chartype{ID: "factor", Name: "the broker", Description: "d"},
-		content.Chartype{ID: "stray-ping", Name: "a stray ping", Description: "d", HP: 8, Damage: 2},
+		content.Chartype{ID: "stray-ping", Name: "a pop-up pest", Description: "d", HP: 8, Damage: 2},
 	)
 	e.st.Characters["npc-traceroute"] = &store.Character{
-		ID: "npc-traceroute", Name: "a traceroute", Chartype: "traceroute",
+		ID: "npc-traceroute", Name: "Tracy, the route runner", Chartype: "traceroute",
+		Room: "cross", HP: 0, MaxHP: 0, Level: 1,
+	}
+	e.st.Characters["npc-cage"] = &store.Character{
+		ID: "npc-cage", Name: "Casey, the stall keeper", Chartype: "cage-hand",
 		Room: "cross", HP: 0, MaxHP: 0, Level: 1,
 	}
 	e.st.Characters["npc-stray"] = &store.Character{
-		ID: "npc-stray", Name: "a stray ping", Chartype: "stray-ping",
+		ID: "npc-stray", Name: "a pop-up pest", Chartype: "stray-ping",
 		Room: "cross", HP: 8, MaxHP: 8, Level: 1,
 	}
 	e.st.Characters["npc-factor"].Room = "cross"
@@ -2557,7 +2564,8 @@ func TestAttackPeacefulChartRefused(t *testing.T) {
 	// Byte-exact refusal lines, alone in the item: no event, no
 	// lines, no engagement, nothing journaled.
 	for _, tc := range []struct{ line, want string }{
-		{"attack traceroute", "The traceroute doesn't fight."},
+		{"attack tracy", "Tracy, the route runner doesn't fight."},
+		{"attack casey", "Casey, the stall keeper doesn't fight."},
 		{"attack broker", "The broker doesn't fight."},
 	} {
 		runLine(t, e, sink, tc.line)
@@ -2577,10 +2585,10 @@ func TestAttackPeacefulChartRefused(t *testing.T) {
 	}
 
 	// An hp>0 chart is attackable as before.
-	runLine(t, e, sink, "attack stray")
+	runLine(t, e, sink, "attack pest")
 	ev := firstEvent(t, sink)
 	if ev.Type != event.TypeCombatStarted || ev.Subject.ID != "npc-stray" {
-		t.Fatalf("attack stray → event = %+v, want combat.started on the stray ping", ev)
+		t.Fatalf("attack pest → event = %+v, want combat.started on the pop-up pest", ev)
 	}
 	if len(e.combat) != 1 {
 		t.Errorf("engagements = %d, want 1", len(e.combat))

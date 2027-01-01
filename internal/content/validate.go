@@ -556,9 +556,10 @@ func ruleUniqueness(w *World) []error {
 }
 
 // ruleReferences: exit targets are rooms, room realms are realms,
-// chartype drops are itemtypes, chartype room and schedule entries
-// are rooms; schedule steps are announced-connected (incl. the wrap)
-// and the spawn starts the loop (§7.5 rule 3, §4.15.3).
+// room `items` are itemtypes (M5 Item 0; M6 adds the `in` holder
+// rules), chartype drops are itemtypes, chartype room and schedule
+// entries are rooms; schedule steps are announced-connected (incl. the
+// wrap) and the spawn starts the loop (§7.5 rule 3, §4.15.3).
 func ruleReferences(w *World) []error {
 	var errs []error
 	rooms := map[string]bool{}
@@ -570,13 +571,52 @@ func ruleReferences(w *World) []error {
 		realms[r.ID] = true
 	}
 	items := map[string]bool{}
+	isContainer := map[string]bool{}
 	for _, it := range w.Itemtypes {
 		items[it.ID] = true
+		isContainer[it.ID] = it.Behaviour == "container"
 	}
 
 	for _, rm := range w.Rooms {
 		if rm.Realm != "" && !realms[rm.Realm] {
 			errs = append(errs, fmt.Errorf("room %q: realm %q is not a realm", rm.ID, rm.Realm))
+		}
+		// M5 Item 0: a room's static placement names existing
+		// itemtypes only (an unknown id would seed-refuse at boot
+		// otherwise — the error belongs at the Load gate). M6 Item 0:
+		// an `in` target must be a ground placement (in entry) of the
+		// same room's list whose itemtype is a container — the seed
+		// attaches contents to that room's minted ground instance.
+		for _, entry := range rm.Items {
+			if !items[entry.Type] {
+				errs = append(errs, fmt.Errorf("room %q: item %q is not an itemtype", rm.ID, entry.Type))
+				continue
+			}
+			if entry.In == "" {
+				continue
+			}
+			foundType, foundGround := false, false
+			for _, other := range rm.Items {
+				if other.Type != entry.In {
+					continue
+				}
+				foundType = true
+				if other.In == "" {
+					foundGround = true
+					break
+				}
+			}
+			switch {
+			case !foundType:
+				errs = append(errs, fmt.Errorf("room %q: item %q: in target %q is not placed in this room",
+					rm.ID, entry.Type, entry.In))
+			case !foundGround:
+				errs = append(errs, fmt.Errorf("room %q: item %q: in target %q is not a ground placement",
+					rm.ID, entry.Type, entry.In))
+			case !isContainer[entry.In]:
+				errs = append(errs, fmt.Errorf("room %q: item %q: in target %q is not a container",
+					rm.ID, entry.Type, entry.In))
+			}
 		}
 		for _, e := range rm.Exits {
 			if !rooms[e.Target] {
