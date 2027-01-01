@@ -748,6 +748,7 @@ func (e *Engine) Step() error {
 		// No commit, no delivery (§4.1): a handler's arrival block
 		// without events never reaches the wire (arrivals always
 		// emit — this only guards the invariant).
+		e.fireMarkedSinks() // a dropped stash must not strand its mark
 		e.afterPush = nil
 		return nil
 	}
@@ -764,6 +765,11 @@ func (e *Engine) Step() error {
 		ap.sink.Enqueue(Item{Lines: ap.lines})
 	}
 	e.afterPush = nil
+	// Turn-complete: every marked sink's delivery (events, then the
+	// block) is now enqueued — signal the transports so the text
+	// loop prompts only after the full response (prompt/afterPush
+	// race). Fires no-op on unmarked sinks.
+	e.fireMarkedSinks()
 	// §4.14.5: the derived journal echoes this tick's events after
 	// commit; a write failure is logged and never fails the tick (the
 	// snapshot save below stays the commit).
@@ -777,6 +783,24 @@ func (e *Engine) Step() error {
 		}
 	}
 	return nil
+}
+
+// fireMarkedSinks signals turn-complete to every sink a drain or a
+// stash marked this tick: called after the commit's last enqueue,
+// and on the no-commit path that drops a stash, so TurnDone always
+// lands after the full delivery (or after the delivery's deliberate
+// drop). Unmarked sinks are untouched — a spurious signal could
+// prompt a transport ahead of an undrained line.
+func (e *Engine) fireMarkedSinks() {
+	e.sinkMu.Lock()
+	sinks := make([]*Sink, 0, len(e.sinks))
+	for s := range e.sinks {
+		sinks = append(sinks, s)
+	}
+	e.sinkMu.Unlock()
+	for _, s := range sinks {
+		s.FireTurnDone() // no-op unless this sink is marked
+	}
 }
 
 // drainOne processes a single queued submit on the tick goroutine.
@@ -854,6 +878,16 @@ func (e *Engine) drainOne(s submit) ([]event.Event, bool) {
 	if out.Refusal != "" {
 		s.sink.Enqueue(Item{Refusal: out.Refusal})
 		return nil, false
+	}
+	// A turn whose delivery spans the commit — events and/or the
+	// §5.5 arrival block ride the commit after these inline lines —
+	// marks the sink BEFORE the first enqueue, so a transport that
+	// sees any of the turn's items sees the mark too and never
+	// prompts between the echo and the block (the prompt/afterPush
+	// race). Inline turns (look/refusal/help) never mark: they
+	// deliver here and only here.
+	if len(out.Events) > 0 || len(out.AfterLines) > 0 {
+		s.sink.MarkCommitPending()
 	}
 	if len(out.Lines) > 0 {
 		s.sink.Enqueue(Item{Lines: out.Lines})
@@ -1232,6 +1266,11 @@ func (e *Engine) stashForChar(charID string, lines []string) {
 	}
 	e.sinkMu.Unlock()
 	for _, s := range sinks {
+		// The respawn block rides this tick's commit behind the
+		// pushed events — same mark discipline as a handler's
+		// arrival block: the sink's turn is not complete until the
+		// commit's last enqueue.
+		s.MarkCommitPending()
 		e.afterPush = append(e.afterPush, afterPushItem{sink: s, lines: lines})
 	}
 }

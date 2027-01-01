@@ -248,6 +248,17 @@ func promptOrClosed(w *writer, prompt string, sink *engine.Sink) (closed bool, e
 // before each read (§5.2): exactly one is outstanding while waiting
 // for input, so the next appears after the response to the last line
 // (or after silentPrompt when a line produced nothing at all).
+//
+// A response can span the commit: the drain enqueues the inline
+// Lines (and marks the sink, engine-side) while the events and the
+// §5.5 arrival block land at the commit — so while the mark stands
+// the loop must NOT prompt (the prompt/afterPush race: a "> " here
+// would split "You go <dir>." from its block). The engine's
+// TurnDone signal fires after the commit's last enqueue; the loop
+// drains everything the signal covers, then prompts through
+// promptOrClosed (task 044's guard stays). Inline turns — look,
+// refusal, help — are never marked and keep prompting immediately
+// on the wrote && pending path with no added latency.
 func (s *Server) promptLoop(r *lineReader, w *writer, sink *engine.Sink, obs render.Observer) {
 	// The reader feeds lines until the connection dies; done frees it
 	// if it is blocked on a send when this loop has already exited.
@@ -279,6 +290,16 @@ func (s *Server) promptLoop(r *lineReader, w *writer, sink *engine.Sink, obs ren
 			if !ok {
 				return // the connection went away
 			}
+			// Drop a turn-complete signal left over from the
+			// previous turn: its delivery was already prompted, and
+			// a stale wake after this line could prompt ahead of
+			// this line's own response. The fire's flag-clear and
+			// signal share the sink mutex, so any signal still in
+			// the buffer by now belongs to an earlier turn.
+			select {
+			case <-sink.TurnDone():
+			default:
+			}
 			s.Engine.SubmitLine(sink, line)
 			pending = true
 
@@ -290,12 +311,23 @@ func (s *Server) promptLoop(r *lineReader, w *writer, sink *engine.Sink, obs ren
 			if err != nil {
 				return
 			}
-			// One response can span several items — the handler's
-			// lines ride ahead of the commit's events — so write
-			// whatever is already queued before deciding to
-			// re-prompt: one response, one prompt, and a silent
-			// item (the actor's view of session.connected, §4.14.3)
-			// never burns an outstanding input.
+			// Commit turn: events and the §5.5 block for this
+			// response are still to land — wait for TurnDone
+			// instead of prompting (the race this suppresses: an
+			// empty drain here is a gap, not the end of the
+			// response). pending stays true; the signal case
+			// prompts after draining the rest.
+			if sink.CommitPending() {
+				continue
+			}
+			// Not a commit turn (inline look/refusal/help — prompt
+			// with no added latency), or its commit has fully
+			// landed: drain whatever the channel holds now — the
+			// read comes AFTER the mark check, so a commit that
+			// finished mid-decision cannot leave items unwritten —
+			// then one response, one prompt. A silent item (the
+			// actor's view of session.connected, §4.14.3) never
+			// burns an outstanding input.
 			for more := true; more; {
 				select {
 				case it2, ok2 := <-sink.C():
@@ -332,8 +364,49 @@ func (s *Server) promptLoop(r *lineReader, w *writer, sink *engine.Sink, obs ren
 				}
 			}
 
-		case <-time.After(silentPrompt):
+		case <-sink.TurnDone():
+			// The commit that marked this turn has enqueued
+			// everything (events first, the block last): the signal
+			// fires after the last enqueue, so draining here writes
+			// the full remainder in FIFO order before the prompt.
+			for more := true; more; {
+				select {
+				case it2, ok2 := <-sink.C():
+					if !ok2 {
+						return // quit closed the sink mid-burst
+					}
+					if _, err := writeSinkItem(w, it2, obs, s.Engine); err != nil {
+						return
+					}
+				default:
+					more = false
+				}
+			}
+			select {
+			case <-sink.Closed():
+				return
+			default:
+			}
+			// A newer marked turn (a pipelined submit drained again
+			// before this wake) waits for its own signal instead.
+			if sink.CommitPending() {
+				continue
+			}
+			// Prompt whenever a read is outstanding — even when the
+			// turn's events rendered nothing, the input still owes
+			// its prompt back.
 			if pending {
+				pending = false
+				closed, err := promptOrClosed(w, "> ", sink)
+				if err != nil || closed {
+					return
+				}
+			}
+
+		case <-time.After(silentPrompt):
+			// Never prompt while a commit turn is mid-flight — its
+			// TurnDone is imminent; keep pending for that wake.
+			if pending && !sink.CommitPending() {
 				pending = false
 				if err := w.Prompt("> "); err != nil {
 					return
