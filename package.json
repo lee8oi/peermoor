@@ -1,0 +1,13 @@
+{
+  "name": "peermoor-preview-tools",
+  "private": true,
+  "type": "module",
+  "description": "Local preview/capture tooling for the peermoor web client",
+  "scripts": {
+    "preflight": "sh scripts/preflight.sh",
+    "screens": "node scripts/screens.mjs"
+  },
+  "devDependencies": {
+    "playwright": "^1.49.0"
+  }
+}
