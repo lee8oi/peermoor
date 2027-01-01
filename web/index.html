@@ -2,7 +2,8 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#12151c">
   <title>Peermoor</title>
   <link rel="stylesheet" href="/style.css">
 </head>
@@ -11,6 +12,8 @@
     <header class="header">
       <span class="world">Peermoor</span>
       <span class="room-title" id="room-title">The lattice</span>
+      <button type="button" class="map-toggle" id="map-toggle"
+              aria-expanded="false" aria-controls="map-panel">map</button>
       <button type="button" class="feed-toggle" id="feed-toggle"
               aria-expanded="false" aria-controls="feed">feed</button>
     </header>
@@ -20,23 +23,61 @@
       <button type="button" class="retry" id="retry" hidden>Retry</button>
     </div>
 
-    <div class="stats-line" id="hud-stats"></div>
+    <!-- Rail wrapper (L5): display:contents below 900 px — its children
+         stay direct flex items of .app, so the phone column is exactly
+         107's; at ≥900 px it becomes the left rail's box. -->
+    <div class="rail">
+      <div class="stats-line" id="hud-stats"></div>
 
-    <main class="transcript" id="transcript" aria-live="polite"></main>
+      <!-- Map panel (§6.4 L3): collapsible under the status line on
+           phones, closed by default; the open/closed choice persists in
+           localStorage under peermoor.map. The map element lives here at
+           every width (never inside #chips — rebuildChips would destroy
+           it); at ≥900 px the panel sits in the left rail and is forced
+           visible by CSS regardless of the stored choice. -->
+      <div class="map-panel" id="map-panel" hidden>
+        <div class="hud-map" id="hud-map"></div>
+      </div>
 
-    <div class="action-row">
-      <div class="chips" id="chips" role="group" aria-label="affordances"></div>
-      <div class="hud-map" id="hud-map"></div>
+      <!-- "Here" list (L5): the rail's occupant list, ≥900 px only
+           (display:none below — the phone layout is untouched). Fed
+           from the room block's "Also here:" line in app.js; format is
+           the simplest viable (owner-notes-gaps item 4). -->
+      <div class="here-list" id="here-list">here</div>
     </div>
 
-    <form class="composer" id="composer" autocomplete="off">
-      <span class="prompt-mark" aria-hidden="true">&gt;</span>
-      <input class="input" id="input" name="line" type="text"
-             autocomplete="off" autocapitalize="off" spellcheck="false"
-             aria-label="command" placeholder="what do you do?">
-      <button type="submit" class="send">go</button>
-    </form>
+    <!-- Centre wrapper (L5): display:contents below 900 px like .rail —
+         no box on phones, the centre column's box at ≥900. -->
+    <div class="centre">
+      <main class="transcript" id="transcript" aria-live="polite"></main>
+
+      <div class="action-row">
+        <div class="chips" id="chips" role="group" aria-label="affordances"></div>
+        <div class="chips" id="chips-2" role="group" aria-label="always available"></div>
+      </div>
+
+      <form class="composer" id="composer" autocomplete="off">
+        <span class="prompt-mark" aria-hidden="true">&gt;</span>
+        <input class="input" id="input" name="line" type="text"
+               autocomplete="off" autocapitalize="off" spellcheck="false"
+               aria-label="command" placeholder="what do you do?">
+        <button type="submit" class="send">go</button>
+      </form>
+    </div>
+
+    <!-- Feed (§6.5): inside .app so ≥1200 can place it as the grid's
+         third column; position:fixed below 1200 keeps the phone
+         overlay and the 900–1199 toggle panel behaviour identical. -->
+    <aside class="feed" id="feed" hidden aria-label="feed">
+      <div class="feed-head">
+        <span class="feed-title">feed</span>
+        <button type="button" class="feed-close" id="feed-close" aria-label="close feed">✕</button>
+      </div>
+      <ol class="feed-list" id="feed-list"></ol>
+      <p class="feed-empty" id="feed-empty">Nothing has happened here yet.</p>
+    </aside>
   </div>
+  <div class="backdrop" id="backdrop" hidden></div>
 
   <div class="login-card" id="login-card">
     <h1 class="login-title">Peermoor</h1>
@@ -45,23 +86,20 @@
       <label class="login-label" for="login-name">name</label>
       <input class="login-field" id="login-name" name="name" type="text"
              autocomplete="username" required>
+      <p class="login-note">new name = new account</p>
       <label class="login-label" for="login-password">password</label>
       <input class="login-field" id="login-password" name="password" type="password"
              autocomplete="current-password">
+      <p class="login-note">password: 8+ characters</p>
+      <label class="login-label" id="login-confirm-label" for="login-confirm"
+             hidden>confirm password</label>
+      <input class="login-field" id="login-confirm" name="confirm" type="password"
+             autocomplete="new-password" hidden>
+      <p class="login-note" id="login-error" hidden></p>
       <button class="login-submit" type="submit">enter</button>
     </form>
     <button class="guest" id="guest" type="button">continue as guest</button>
   </div>
-
-  <aside class="feed" id="feed" hidden aria-label="feed">
-    <div class="feed-head">
-      <span class="feed-title">feed</span>
-      <button type="button" class="feed-close" id="feed-close" aria-label="close feed">✕</button>
-    </div>
-    <ol class="feed-list" id="feed-list"></ol>
-    <p class="feed-empty" id="feed-empty">Nothing has happened here yet.</p>
-  </aside>
-  <div class="backdrop" id="backdrop" hidden></div>
 
   <script type="module" src="/app.js"></script>
 </body>

@@ -6,14 +6,20 @@ import (
 )
 
 // Character is a character present in a room as the snapshot reports
-// it: instance id, display name and D12 sdesc ("" = none), in the
-// snapshot's order (the engine excludes the dead and orders by name;
-// the Also here line re-sorts by listed form, §5.5).
+// it: instance id, display name, D12 sdesc ("" = none) and the T19
+// C9 kind (hostile|npc|player, "" = the snapshot could not classify),
+// in the snapshot's order (the engine excludes the dead and orders by
+// name; the Also here line re-sorts by listed form, §5.5).
 type Character struct {
 	ID    string
 	Name  string
 	Sdesc string // D12 §3.12: short description, "" = none
+	Kind  string // T19 C9 kind, "" = unclassified (no span)
 }
+
+// alsoHerePrefix opens the §5.5 occupancy line — one literal for the
+// builder and T19's AlsoHereSpans matcher.
+const alsoHerePrefix = "Also here: "
 
 // Snapshot is the minimal read-only world view the renderer needs
 // (§5.4). Its shape is provisional — the engine / AUDITOR §4 owns the
@@ -84,7 +90,7 @@ func RoomBlock(snap Snapshot, roomSlug string, obs Observer) []string {
 		return others[i] < others[j]
 	})
 	if len(others) > 0 {
-		body = append(body, "Also here: "+join(others)+".")
+		body = append(body, alsoHerePrefix+join(others)+".")
 	}
 
 	if len(body) > 0 {

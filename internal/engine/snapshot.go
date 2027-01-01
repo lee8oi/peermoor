@@ -41,6 +41,18 @@ type Snapshot struct {
 	// copied from the live state under its account lock: canonical
 	// account name → charID; "" = the account has no character yet.
 	Bindings map[string]string
+	// DialogueChartypes maps chartype ID → true for every content
+	// chartype carrying a non-empty Dialogue list (T10b): the
+	// snapshot's own record of which NPC kinds can be talked to, so
+	// the transport can gate `talk <name>` chips without reading the
+	// live content world.
+	DialogueChartypes map[string]bool
+	// ChartypeKinds maps chartype ID → C9 kind (T19): "hostile" when
+	// the chart carries damage > 0 or is aggressive — the exact C9
+	// rule — "npc" for every other chart. Built fresh from the
+	// content copy like DialogueChartetypes; CharKind reads it,
+	// superseding the T10 MaxHP>0 chip proxy in the transport.
+	ChartypeKinds map[string]string
 }
 
 // BuildSnapshot copies st and world into a new immutable Snapshot.
@@ -48,13 +60,15 @@ type Snapshot struct {
 // The engine calls this on the tick goroutine at commit (§4.5).
 func BuildSnapshot(st *store.State, world *content.World) *Snapshot {
 	s := &Snapshot{
-		Characters: map[string]store.Character{},
-		Items:      []store.Item{},
-		Notices:    []store.Notice{},
-		Rooms:      map[string]content.Room{},
-		Itemtypes:  []content.Itemtype{},
-		Channels:   []content.Channel{},
-		Bindings:   map[string]string{},
+		Characters:        map[string]store.Character{},
+		Items:             []store.Item{},
+		Notices:           []store.Notice{},
+		Rooms:             map[string]content.Room{},
+		Itemtypes:         []content.Itemtype{},
+		Channels:          []content.Channel{},
+		Bindings:          map[string]string{},
+		DialogueChartypes: map[string]bool{},
+		ChartypeKinds:     map[string]string{},
 	}
 	if st != nil {
 		s.Tick = st.Tick
@@ -79,8 +93,44 @@ func BuildSnapshot(st *store.State, world *content.World) *Snapshot {
 		}
 		s.Itemtypes = append(s.Itemtypes, world.Itemtypes...)
 		s.Channels = append(s.Channels, world.Channels...)
+		// Dialogue presence (T10b) and the C9 kind (T19): fresh maps
+		// built from the content copy — never aliasing world.Chartypes.
+		for _, ct := range world.Chartypes {
+			if len(ct.Dialogue) > 0 {
+				s.DialogueChartypes[ct.ID] = true
+			}
+			kind := render.KindNPC
+			if ct.Damage > 0 || ct.Aggressive {
+				kind = render.KindHostile
+			}
+			s.ChartypeKinds[ct.ID] = kind
+		}
 	}
 	return s
+}
+
+// CharKind classifies a character record by C9 (T19): a player (empty
+// chartype, §4.2), a hostile (chart damage > 0 or aggressive — the
+// exact C9 rule), or a peaceful npc. An unknown id or chartype
+// reports npc, the chip payload's standing fallback. This SUPERSEDES
+// the T10 MaxHP>0 proxy: a hp>0 chart with no damage that is not
+// aggressive now reads npc, as C9 words it; every shipped chart
+// classifies identically under both rules.
+func (s *Snapshot) CharKind(id string) string {
+	if s == nil {
+		return render.KindNPC
+	}
+	c, ok := s.Characters[id]
+	if !ok {
+		return render.KindNPC
+	}
+	if c.Chartype == "" {
+		return render.KindPlayer
+	}
+	if k, ok := s.ChartypeKinds[c.Chartype]; ok {
+		return k
+	}
+	return render.KindNPC
 }
 
 // Publisher hands the latest committed Snapshot to concurrent readers
@@ -107,7 +157,10 @@ func (p *Publisher) Published() *Snapshot {
 // render.RoomBlock, render.Lines and the affordance computation. A
 // nil snap behaves like an empty world (no rooms). Announced exits
 // only; ground in state order; characters in the room excluding the
-// dead, sorted by display name (state carries no arrival order).
+// dead — player records only while their session is online (T13: a
+// logged-out player leaves "Also here" and the browser chips), NPC
+// records (Chartype set) always — sorted by display name (state
+// carries no arrival order).
 func RenderView(snap *Snapshot) render.Snapshot {
 	if snap == nil {
 		snap = BuildSnapshot(nil, nil)
@@ -147,12 +200,27 @@ func (v renderView) Ground(slug string) []string {
 func (v renderView) Characters(slug string) []render.Character {
 	var out []render.Character
 	for _, c := range v.snap.Characters {
-		if c.Room == slug && !c.Dead {
-			out = append(out, render.Character{ID: c.ID, Name: c.Name, Sdesc: c.Sdesc})
+		// T13: player records list only while online (a logged-out
+		// persistent player leaves "Also here" and the affordance
+		// chips); NPC records (Chartype set) never carry a session
+		// and always list. The `look` resolver reads st.Characters
+		// directly and is deliberately not filtered here.
+		if c.Room == slug && !c.Dead && (c.Chartype != "" || c.Online) {
+			out = append(out, render.Character{
+				ID: c.ID, Name: c.Name, Sdesc: c.Sdesc,
+				Kind: v.snap.CharKind(c.ID),
+			})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
+}
+
+// CharKind is the render side's T19 kindSource: the snapshot's exact
+// C9 classification, so the renderer can span (and the transport can
+// colour) room and event names without reading content itself.
+func (v renderView) CharKind(id string) string {
+	return v.snap.CharKind(id)
 }
 
 func (v renderView) ItemtypeName(slug string) (string, bool) {

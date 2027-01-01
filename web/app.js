@@ -7,6 +7,7 @@
 const ROOM_CAP = 500; // transcript lines (§6.4)
 const FEED_CAP = 100; // feed rows (§6.5)
 const TOKEN_KEY = "peermoor.token"; // sessionStorage only (§6.3)
+const MAP_KEY = "peermoor.map"; // map panel open/closed (§6.4 L3)
 
 // The §2.5 feed list — the one slice widget reads these event types
 // and nothing else.
@@ -27,17 +28,24 @@ const FEED_TYPES = new Set([
   "shop.transaction",
 ]);
 
-// Always-available verbs (§3.4) render after room-specific chips and
-// visually secondary.
+// Always-available verbs (§3.4) render in the chips area's second row,
+// fixed beside the room-specific first row (§6.4 L4). T10: only their
+// no-argument forms — a `look <name>` context chip stays row 1
+// (isFixedChip below).
 const ALWAYS = new Set(["look", "inventory", "status", "help"]);
 
 const $ = (id) => document.getElementById(id);
 const ui = {
+  app: document.querySelector(".app"),
   roomTitle: $("room-title"),
   hudStats: $("hud-stats"),
   hudMap: $("hud-map"),
+  mapPanel: $("map-panel"),
+  mapToggle: $("map-toggle"),
+  hereList: $("here-list"),
   transcript: $("transcript"),
   chips: $("chips"),
+  chips2: $("chips-2"),
   composer: $("composer"),
   input: $("input"),
   status: $("status"),
@@ -47,6 +55,9 @@ const ui = {
   loginForm: $("login-form"),
   loginName: $("login-name"),
   loginPassword: $("login-password"),
+  loginConfirm: $("login-confirm"),
+  loginConfirmLabel: $("login-confirm-label"),
+  loginError: $("login-error"),
   guest: $("guest"),
   feedToggle: $("feed-toggle"),
   feed: $("feed"),
@@ -65,12 +76,46 @@ let tracking = true;
 
 // --- socket -------------------------------------------------------------
 
+// Auto-reconnect (T06): after any close, retry at 1, 2, 4, 8, 16s and
+// then every 30s; each attempt re-attaches with the saved sessionStorage
+// token through the unchanged onopen path (§6.3). While the socket is
+// down the status line reads `Reconnecting…` — shown on the existing
+// #status socket-failure element (§6.6), which already coexists with the
+// stats bar as its own conditional element. Retry stays visible and
+// still forces an immediate attempt (it cancels the pending timer).
+const RECONNECT_DELAYS = [1000, 2000, 4000, 8000, 16000, 30000]; // 1/2/4/8/16 then 30s repeats
+let reconnectStep = 0; // index into RECONNECT_DELAYS; reset on open
+let reconnectTimer = null;
+let reconnecting = false; // true from first close until the socket reopens
+
+function scheduleReconnect() {
+  const delay = RECONNECT_DELAYS[Math.min(reconnectStep, RECONNECT_DELAYS.length - 1)];
+  reconnectStep++;
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    connect();
+  }, delay);
+}
+
 function connect() {
-  showStatus("Connecting…", false);
+  // One attempt at a time: a pending timer or an in-flight/live socket
+  // wins over a duplicate call (Retry double-click, timer vs. manual).
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  if (ws && (ws.readyState === WebSocket.CONNECTING || ws.readyState === WebSocket.OPEN)) {
+    return;
+  }
+  // Reconnect attempts keep the `Reconnecting…` label up for the whole
+  // down period; only the first (pre-close) connect shows "Connecting…".
+  if (!reconnecting) showStatus("Connecting…", false);
   const proto = location.protocol === "https:" ? "wss://" : "ws://";
   ws = new WebSocket(proto + location.host + "/ws");
 
   ws.onopen = () => {
+    reconnecting = false;
+    reconnectStep = 0;
     const token = sessionStorage.getItem(TOKEN_KEY);
     if (token) {
       send({ kind: "attach", token });
@@ -91,11 +136,13 @@ function connect() {
   };
 
   ws.onclose = () => {
-    showStatus("Connection lost.", true);
+    reconnecting = true;
+    showStatus("Reconnecting…", true);
+    scheduleReconnect();
   };
 
   ws.onerror = () => {
-    // onclose follows and shows the status + Retry; never blank.
+    // onclose follows and shows Reconnecting… + Retry + the timer; never blank.
   };
 }
 
@@ -107,9 +154,14 @@ function send(obj) {
 
 function sendLine(line) {
   // Command separator (§6.4): same OPEN guard as send — a dead socket
-  // leaves no dangling rule; separator goes out before the command.
+  // leaves no dangling rule; separator goes out first, then the dim
+  // echo line (T06/L7) follows it, then the command. Echo rides the
+  // same append path (500-cap + glue unchanged), and history records
+  // only commands actually sent.
   if (ws && ws.readyState === WebSocket.OPEN) {
     appendSep();
+    appendLine("> " + line, "echo");
+    pushHistory(line);
     send({ kind: "input", line });
   }
 }
@@ -129,9 +181,18 @@ function handle(msg) {
       hideStatus();
       break;
 
-    case "lines":
-      for (const line of msg.lines || []) appendLine(line);
+    case "lines": {
+      // T19: an optional parallel `spans` array annotates line i with
+      // {start, end, kind} name highlights; a frame without it (or a
+      // client ignoring it) renders the same plain lines as before.
+      const lines = msg.lines || [];
+      const spans = msg.spans;
+      for (let i = 0; i < lines.length; i++) {
+        appendLine(lines[i], undefined, Array.isArray(spans) ? spans[i] : null);
+      }
+      updateHere(lines);
       break;
+    }
 
     case "event":
       feedEvent(msg.event);
@@ -147,6 +208,12 @@ function handle(msg) {
 
     case "refusal":
       appendLine(msg.text || "", "refusal");
+      break;
+
+    case "nameresult":
+      // T15 probe reply: only an explicit exists:false reveals the
+      // confirm field; anything else keeps the rest state.
+      setConfirmShown(msg.exists === false);
       break;
 
     case "error":
@@ -191,11 +258,46 @@ function appendTranscriptChild(p) {
   }
 }
 
-function appendLine(text, cls) {
+// T19 name-span classes: the server's C9 kind on each line span maps
+// to one class; style.css colours them with the T12 tokens (hostile →
+// --hostile, npc → --friendly, player → --people), the same mapping
+// the chips use. An unknown kind wraps nothing — the text still lands.
+const NAME_CLASS = { hostile: "n-hostile", npc: "n-npc", player: "n-player" };
+
+function appendLine(text, cls, spans) {
   const p = document.createElement("p");
   if (cls) p.className = cls;
-  p.textContent = text;
+  if (Array.isArray(spans) && spans.length > 0) {
+    fillLineSpans(p, text, spans);
+  } else {
+    p.textContent = text;
+  }
   appendTranscriptChild(p);
+}
+
+// T19: wrap each usable span in a nested <span class="n-*"> built
+// from text nodes — createElement + textContent, no markup strings.
+// The whole line always lands in the paragraph (gap runs plus every
+// span's own textContent), so malformed, unknown-kind or overlapping
+// spans degrade to the plain line instead of dropping characters.
+function fillLineSpans(p, text, spans) {
+  const usable = spans
+    .filter((s) => s && Number.isInteger(s.start) && Number.isInteger(s.end) && NAME_CLASS[s.kind])
+    .slice()
+    .sort((a, b) => a.start - b.start);
+  let pos = 0;
+  for (const s of usable) {
+    const start = Math.max(pos, Math.min(s.start, text.length));
+    const end = Math.max(start, Math.min(s.end, text.length));
+    if (end <= start) continue;
+    if (start > pos) p.appendChild(document.createTextNode(text.slice(pos, start)));
+    const inner = document.createElement("span");
+    inner.className = NAME_CLASS[s.kind];
+    inner.textContent = text.slice(start, end);
+    p.appendChild(inner);
+    pos = end;
+  }
+  if (pos < text.length) p.appendChild(document.createTextNode(text.slice(pos)));
 }
 
 // Command separator (§6.4): empty <p class="sep"> — CSS border, no
@@ -212,6 +314,40 @@ function appendSep() {
   appendTranscriptChild(p);
 }
 
+// --- "Here" list (L5 rail, simplest viable) --------------------------------
+// Reuses the room block's "Also here:" line (§5.5) as it arrives in
+// `lines` frames — no new envelope, no event bookkeeping. A frame
+// carrying "Also here:" sets the list (names exactly as the renderer
+// listed them); a frame carrying another room-body line ("Exits:" /
+// "You see:") without one clears it — that is a look or arrival block
+// for a room with nobody else in it; any other frame leaves the list
+// alone. Staleness accepted: occupants who leave while you idle stay
+// listed until the next room block — nothing else the client receives
+// says who is present. Format [OPEN] (owner-notes-gaps item 4), chosen:
+// plain text "here: name, name", "here" alone when the room has nobody
+// else; text nodes only (L8). C9 colouring is not applied — the wire
+// carries no kind data on this line and colours are T12's.
+
+const HERE_PREFIX = "Also here: ";
+
+function updateHere(lines) {
+  let names = null;
+  let roomBlock = false;
+  for (const line of lines || []) {
+    if (line.startsWith(HERE_PREFIX)) {
+      names = line.slice(HERE_PREFIX.length).replace(/\.$/, "").split(", ");
+      roomBlock = true;
+    } else if (line.startsWith("Exits: ") || line.startsWith("You see ")) {
+      roomBlock = true;
+    }
+  }
+  if (names) {
+    ui.hereList.textContent = "here: " + names.join(", ");
+  } else if (roomBlock) {
+    ui.hereList.textContent = "here";
+  }
+}
+
 // --- state + affordance chips (§6.4, §6.9 server-side) ------------------
 
 function applyState(msg) {
@@ -225,15 +361,104 @@ function applyState(msg) {
   if (roomChanged) renderMap();
 }
 
+// T12 colour key: character kinds ride the optional `kind` field the
+// server attaches to room-character triples (hostile|npc|player); a
+// ground item keys on its verb (`get`, ▣ label). Colour only — the
+// label (icon + name) is untouched; style.css maps hostile→--hostile,
+// npc→--friendly, player→--people, items→--items.
+function chipKindClass(a) {
+  switch (a.kind) {
+    case "hostile":
+      return " chip-hostile";
+    case "npc":
+      return " chip-npc";
+    case "player":
+      return " chip-player";
+    default:
+      break;
+  }
+  return a.verb === "get" ? " chip-item" : "";
+}
+
+function chipButton(a) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "chip" + (isFixedChip(a) ? " secondary" : "") + chipKindClass(a);
+  b.textContent = a.label || a.verb;
+  b.addEventListener("click", () => {
+    // Every chip sends the same input a text player types (§6.4) —
+    // except exits (T10): those send the bare direction, which the
+    // C1/T01 bare-direction parse resolves to `go <dir>`.
+    const line = a.verb === "go" ? a.arg : a.arg ? a.verb + " " + a.arg : a.verb;
+    sendLine(line);
+  });
+  return b;
+}
+
+// Row-2 membership (T10): the fixed set WITHOUT an argument. A
+// `look <name>` character chip shares look's verb but carries an arg,
+// so it stays row 1 context — the arg is the discriminator.
+function isFixedChip(a) {
+  return ALWAYS.has(a.verb) && !a.arg;
+}
+
+// `more` (T10): a fixed row-2 chip opening a small client-side menu
+// of quests / who / time — each sends its command through sendLine
+// and closes the menu. Not a verb: neither chip nor menu is ever part
+// of the affordance payload. The menu is a SIBLING of the chips rows
+// (never inside #chips — replaceChildren would destroy it).
+let moreMenu = null;
+
+function moreChipButton() {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "chip secondary";
+  b.textContent = "more";
+  b.setAttribute("aria-expanded", String(!!moreMenu && !moreMenu.hidden));
+  b.addEventListener("click", () => {
+    if (!moreMenu) buildMoreMenu();
+    moreMenu.hidden = !moreMenu.hidden;
+    b.setAttribute("aria-expanded", String(!moreMenu.hidden));
+  });
+  return b;
+}
+
+function buildMoreMenu() {
+  moreMenu = document.createElement("div");
+  moreMenu.className = "more-menu";
+  moreMenu.hidden = true;
+  moreMenu.setAttribute("role", "group");
+  moreMenu.setAttribute("aria-label", "more commands");
+  for (const cmd of ["quests", "who", "time"]) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "chip";
+    b.textContent = cmd;
+    b.addEventListener("click", () => {
+      sendLine(cmd);
+      closeMoreMenu();
+    });
+    moreMenu.appendChild(b);
+  }
+  ui.chips.parentElement.appendChild(moreMenu);
+}
+
+function closeMoreMenu() {
+  if (moreMenu) moreMenu.hidden = true;
+}
+
 function rebuildChips(affordances) {
-  // Room-specific chips first; always-available verbs last (§6.4).
-  const specific = affordances.filter((a) => !ALWAYS.has(a.verb));
-  const always = affordances.filter((a) => ALWAYS.has(a.verb));
-  const ordered = specific.concat(always);
+  // Two rows (§6.4 L4): row 1 the room context (exits, characters,
+  // items, place features), row 2 the fixed set — `look`, `pack`
+  // (= inventory), `me` (= status), `help` — plus the local `more`
+  // chip (T10). Server labels already read pack/me; the `more` menu
+  // closes on any rebuild so its aria state stays consistent.
+  const specific = affordances.filter((a) => !isFixedChip(a));
+  const always = affordances.filter(isFixedChip);
 
   // Re-stick on rebuild (§6.4, live-test 2026-12-30): Chrome
   // dispatches a transcript `scroll` when the scrollport height
-  // changes — a chips rebuild that wraps to a second row shrinks the
+  // changes — a chips rebuild that changes a row's presence shrinks the
   // pane while scrollTop holds, the at-bottom distance jumps past
   // 2 px, and the queued scroll event flips tracking off. Measure
   // at-bottom live (≤ 2 px, the same definition — not the possibly
@@ -244,18 +469,9 @@ function rebuildChips(affordances) {
   const t = ui.transcript;
   const atBottom = t.scrollHeight - t.scrollTop - t.clientHeight <= 2;
 
-  ui.chips.replaceChildren(
-    ...ordered.map((a) => {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "chip" + (ALWAYS.has(a.verb) ? " secondary" : "");
-      b.textContent = a.label || a.verb;
-      b.addEventListener("click", () => {
-        sendLine(a.arg ? a.verb + " " + a.arg : a.verb);
-      });
-      return b;
-    })
-  );
+  closeMoreMenu();
+  ui.chips.replaceChildren(...specific.map(chipButton));
+  ui.chips2.replaceChildren(...always.map(chipButton), moreChipButton());
 
   if (atBottom) {
     t.scrollTop = t.scrollHeight;
@@ -274,12 +490,28 @@ function rebuildChips(affordances) {
 let currentMap = null; // last `map` frame's rooms — replaced whole
 
 function renderStats(msg) {
-  // Exact §3 shape: "Lv 1 · HP 30/30 · XP 0/20 · 0 marks".
-  ui.hudStats.textContent =
+  // Exact §3 shape: "Lv 1 · HP 30/30 · XP 0/20 · 0 marks" — kept as
+  // text (copy-out, screen readers); T12 adds a small value-driven HP
+  // bar beside it (fill width = hp/max_hp, --good fill in style.css).
+  const text = document.createElement("span");
+  text.className = "stats-text";
+  text.textContent =
     "Lv " + msg.level +
     " · HP " + msg.hp + "/" + msg.max_hp +
     " · XP " + msg.xp + "/" + msg.xp_next +
     " · " + msg.marks + " marks";
+  const max = Number(msg.max_hp) || 0;
+  const hp = Number(msg.hp) || 0;
+  const pct = max > 0 ? Math.min(100, Math.max(0, Math.round((hp / max) * 100))) : 0;
+  const bar = document.createElement("span");
+  bar.className = "hp-bar";
+  bar.setAttribute("role", "img");
+  bar.setAttribute("aria-label", "HP " + msg.hp + "/" + msg.max_hp);
+  const fill = document.createElement("span");
+  fill.className = "hp-fill";
+  fill.style.width = pct + "%";
+  bar.appendChild(fill);
+  ui.hudStats.replaceChildren(text, bar);
 }
 
 function applyMap(msg) {
@@ -406,18 +638,131 @@ ui.composer.addEventListener("submit", (ev) => {
   }
 });
 
+// --- input history (T06): last 50 commands sent in this tab --------------
+// Tab-scoped by design — a plain module array, no storage, so the
+// history dies with the tab. pushHistory is the single choke point
+// (sendLine covers typed lines, bare-Enter look and chip sends) and
+// also ends any browse in progress: the next Up starts fresh from the
+// just-sent entry. Cap enforced on push (oldest drops).
+//
+// Edge rule (chosen so Up/Down never fight the caret mid-text): Up
+// steps only when the caret sits at position 0 with no selection, Down
+// only when the caret sits at the end with no selection. After a
+// recall the caret is pinned to that same edge, so repeat presses keep
+// stepping; a real user edit (input event — programmatic recall fires
+// none) ends the browse and keeps the edited text as the new draft.
+const HISTORY_CAP = 50;
+const cmdHistory = [];
+let histIdx = null; // null = not browsing; else index into cmdHistory
+let histDraft = ""; // input text captured when the browse began
+
+function pushHistory(line) {
+  cmdHistory.push(line);
+  while (cmdHistory.length > HISTORY_CAP) cmdHistory.shift();
+  histIdx = null; // a fresh send ends any browse; next Up starts anew
+}
+
+ui.input.addEventListener("keydown", (ev) => {
+  if (ev.key !== "ArrowUp" && ev.key !== "ArrowDown") return;
+  const el = ui.input;
+  const noSel = el.selectionStart === el.selectionEnd;
+  if (ev.key === "ArrowUp") {
+    if (!noSel || el.selectionStart !== 0) return; // not at the start edge
+    if (cmdHistory.length === 0) return;
+    ev.preventDefault();
+    if (histIdx === null) {
+      histDraft = el.value;
+      histIdx = cmdHistory.length - 1;
+    } else if (histIdx > 0) {
+      histIdx--;
+    }
+    el.value = cmdHistory[histIdx];
+    el.setSelectionRange(0, 0); // stay at the start edge: repeat Up keeps stepping
+  } else {
+    if (!noSel || el.selectionEnd !== el.value.length) return; // not at the end edge
+    if (histIdx === null) return;
+    ev.preventDefault();
+    histIdx++;
+    if (histIdx >= cmdHistory.length) {
+      // Past the newest entry: restore the draft and leave the browse.
+      histIdx = null;
+      el.value = histDraft;
+      el.setSelectionRange(histDraft.length, histDraft.length);
+    } else {
+      el.value = cmdHistory[histIdx];
+      const end = el.value.length;
+      el.setSelectionRange(end, end); // stay at the end edge: repeat Down keeps stepping
+    }
+  }
+});
+
+ui.input.addEventListener("input", () => {
+  if (histIdx !== null) {
+    // The user edited a recalled line: that edit becomes the draft.
+    histIdx = null;
+    histDraft = ui.input.value;
+  }
+});
+
 // --- login card (§6.3) ---------------------------------------------------
 
 function showLogin() {
   ui.loginCard.hidden = false;
+  clearLoginError(); // a re-shown card never carries a stale mismatch line
 }
 
 function hideLogin() {
   ui.loginCard.hidden = true;
 }
 
+// T15: the confirm field exists only for a NEW name, which the client
+// can't know locally — a debounced namecheck probe (one kind, one bool
+// reply) reveals it; an existing name keeps it hidden and the submit
+// path below is byte-identical to today's.
+function setConfirmShown(shown) {
+  ui.loginConfirmLabel.hidden = !shown;
+  ui.loginConfirm.hidden = !shown;
+  if (!shown) ui.loginConfirm.value = "";
+}
+
+function clearLoginError() {
+  ui.loginError.textContent = "";
+  ui.loginError.hidden = true;
+}
+
+const NAME_PROBE_DELAY = 300;
+let nameProbeTimer = null;
+
+ui.loginName.addEventListener("input", () => {
+  clearLoginError();
+  if (nameProbeTimer) {
+    clearTimeout(nameProbeTimer);
+    nameProbeTimer = null;
+  }
+  if (!ui.loginName.value.trim()) {
+    setConfirmShown(false);
+    return;
+  }
+  nameProbeTimer = setTimeout(() => {
+    nameProbeTimer = null;
+    send({ kind: "namecheck", name: ui.loginName.value });
+  }, NAME_PROBE_DELAY);
+});
+
+ui.loginPassword.addEventListener("input", clearLoginError);
+ui.loginConfirm.addEventListener("input", clearLoginError);
+
 ui.loginForm.addEventListener("submit", (ev) => {
   ev.preventDefault();
+  clearLoginError();
+  // A mismatch is answered here — no round-trip. The check runs only
+  // while the confirm field is visible (a new name); an existing name
+  // sends exactly today's envelope.
+  if (!ui.loginConfirm.hidden && ui.loginConfirm.value !== ui.loginPassword.value) {
+    ui.loginError.textContent = "passwords don't match";
+    ui.loginError.hidden = false;
+    return;
+  }
   send({
     kind: "login",
     name: ui.loginName.value,
@@ -536,6 +881,79 @@ ui.feedToggle.addEventListener("click", () => {
 });
 ui.feedClose.addEventListener("click", () => setFeedOpen(false));
 ui.backdrop.addEventListener("click", () => setFeedOpen(false));
+
+// --- phone map panel (§6.4 L3) --------------------------------------------
+// Collapsible panel under the status line, closed by default; the
+// open/closed choice persists in localStorage under peermoor.map and
+// survives a reload. At ≥900 px the panel lives in the left rail (L5):
+// CSS forces it visible there regardless of the stored choice and hides
+// the header button, so this wiring only drives the phone. The panel is
+// a sibling region outside the transcript; the map render path
+// (renderMap) is untouched by open/closed.
+
+function mapOpen() {
+  return localStorage.getItem(MAP_KEY) === "1";
+}
+
+function setMapOpen(open) {
+  ui.mapPanel.hidden = !open;
+  ui.mapToggle.setAttribute("aria-expanded", open ? "true" : "false");
+  localStorage.setItem(MAP_KEY, open ? "1" : "0");
+}
+
+ui.mapToggle.addEventListener("click", () => {
+  // Additive re-stick (same live-measure pattern as rebuildChips):
+  // opening or closing resizes the transcript's scrollport, and the
+  // queued scroll event would flip tracking off while the reader sits
+  // at the bottom — re-arm in the same task. Scrolled up → no move
+  // (rule 2 holds).
+  const t = ui.transcript;
+  const atBottom = t.scrollHeight - t.scrollTop - t.clientHeight <= 2;
+  setMapOpen(ui.mapPanel.hidden);
+  if (atBottom) {
+    t.scrollTop = t.scrollHeight;
+  }
+});
+
+// boot: apply the stored choice (absent = closed by default).
+setMapOpen(mapOpen());
+
+// --- keyboard / visual viewport (T14) ------------------------------------
+// Phones: when the on-screen keyboard opens, the visual viewport shrinks
+// while the layout viewport stays full — pin .app (the root container
+// holding header/log/chips/composer) to visualViewport.height so the
+// composer rides above the keyboard, and clear the inline height when the
+// keyboard closes so the CSS 100dvh takes over again. Feature-detected:
+// browsers without window.visualViewport (older desktop engines) never
+// reach this code — no listener, no inline height, today's behaviour.
+// Desktop steady state: visualViewport.height always equals
+// window.innerHeight, so the handler early-returns with nothing to do —
+// window resizes behave exactly as before.
+// Re-stick reuses the existing live atBottom measure (the ≤2 px
+// definition shared by rebuildChips, the map toggle, and the scroll
+// handler that maintains `tracking`): the height change resizes the
+// transcript's scrollport, so measure before the change and, if the
+// reader was at bottom, set scrollTop = scrollHeight in the same task —
+// the queued scroll event then measures 0 px and tracking stays on.
+// Scrolled up → the viewport does not move (rule 2 holds).
+
+if (window.visualViewport) {
+  const vv = window.visualViewport;
+  vv.addEventListener("resize", () => {
+    // Keyboard open = visual viewport shorter than the layout viewport
+    // (1 px rounding slack); equal heights = keyboard closed (and the
+    // always-equal desktop case).
+    const open = vv.height < window.innerHeight - 1;
+    const next = open ? vv.height + "px" : "";
+    if (ui.app.style.height === next) return;
+    const t = ui.transcript;
+    const atBottom = t.scrollHeight - t.scrollTop - t.clientHeight <= 2;
+    ui.app.style.height = next;
+    if (atBottom) {
+      t.scrollTop = t.scrollHeight;
+    }
+  });
+}
 
 // --- boot ----------------------------------------------------------------
 

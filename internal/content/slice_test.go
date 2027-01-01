@@ -38,8 +38,8 @@ func TestSliceLoad(t *testing.T) {
 	if len(w.Rooms) != 16 {
 		t.Errorf("len(Rooms) = %d, want 16", len(w.Rooms))
 	}
-	if len(w.Chartypes) != 7 {
-		t.Errorf("len(Chartypes) = %d, want 7", len(w.Chartypes))
+	if len(w.Chartypes) != 9 {
+		t.Errorf("len(Chartypes) = %d, want 9", len(w.Chartypes))
 	}
 	if len(w.Itemtypes) != 4 {
 		t.Errorf("len(Itemtypes) = %d, want 4", len(w.Itemtypes))
@@ -76,8 +76,8 @@ func TestSliceLoad(t *testing.T) {
 	// Expected cast and item ids (§1.4 + area 5 §1.8 + area 6 §1.9).
 	wantChartypes := map[string]bool{
 		"factor": true, "road-tramp": true, "toll-taker": true,
-		"traceroute": true, "flapper": true,
-		"cage-hand": true, "hot-aisle-crawler": true,
+		"traceroute": true, "stray-ping": true, "flapper": true,
+		"cage-hand": true, "loose-patch": true, "hot-aisle-crawler": true,
 	}
 	for _, c := range w.Chartypes {
 		if !wantChartypes[c.ID] {
@@ -260,8 +260,8 @@ func TestSliceChartypeDrops(t *testing.T) {
 // TestSliceNumbers asserts the §1.7 settled slice numbers as authored
 // in content/ JSON (area 5 carries §1.8's numbers), plus the shape
 // rules: Schedule empty and omitted from JSON on every stationary
-// chart — the traceroute is the one scheduled chart; realm key
-// present only on exchange and gate.
+// chart — the traceroute, the stray ping and the cage hand are the
+// scheduled charts; realm key present only on exchange and gate.
 func TestSliceNumbers(t *testing.T) {
 	w := loadWorld(t)
 
@@ -276,9 +276,11 @@ func TestSliceNumbers(t *testing.T) {
 		"road-tramp":        {hp: 10, damage: 2, xp: 6, aggressive: false},
 		"toll-taker":        {hp: 16, damage: 4, xp: 14, aggressive: false},
 		"factor":            {hp: 0, damage: 0, xp: 0, aggressive: false}, // non-combatant, hp unspecified
-		"traceroute":        {hp: 8, damage: 2, xp: 5, aggressive: false}, // §1.8 area 5
+		"traceroute":        {hp: 0, damage: 0, xp: 0, aggressive: false}, // C8: giver never fights, keys dropped
+		"stray-ping":        {hp: 8, damage: 2, xp: 5, aggressive: false}, // C8: the old traceroute stats
 		"flapper":           {hp: 18, damage: 5, xp: 16, aggressive: true},
-		"cage-hand":         {hp: 12, damage: 3, xp: 8, aggressive: false}, // §1.9 area 6
+		"cage-hand":         {hp: 0, damage: 0, xp: 0, aggressive: false},  // C8: giver never fights, keys dropped
+		"loose-patch":       {hp: 12, damage: 3, xp: 5, aggressive: false}, // C8: the old cage-hand stats, accept's xp 5
 		"hot-aisle-crawler": {hp: 20, damage: 5, xp: 18, aggressive: true},
 	}
 	for id, n := range want {
@@ -296,9 +298,29 @@ func TestSliceNumbers(t *testing.T) {
 		}
 	}
 
-	// Schedule: the stationary charts carry none; the traceroute and
-	// the cage hand patrol their §1.8 / §1.9 pairs.
-	for _, id := range []string{"factor", "road-tramp", "toll-taker", "flapper", "hot-aisle-crawler"} {
+	// C8: the two grinding mobs ship one-line on-theme descriptions
+	// that fight — the exact strings, and never the givers' refusal
+	// line.
+	wantDescriptions := map[string]string{
+		"stray-ping":  "A stray ping loose on the routing path. Snaps back when struck.",
+		"loose-patch": "A loose patch cable trailing across the Cage Row. Lashes back when disturbed.",
+	}
+	for id, wantDesc := range wantDescriptions {
+		c, ok := charts[id]
+		if !ok {
+			t.Fatalf("chartype %q missing", id)
+		}
+		if c.Description != wantDesc {
+			t.Errorf("chartype %q: description = %q, want %q", id, c.Description, wantDesc)
+		}
+		if strings.Contains(c.Description, "Does not fight") {
+			t.Errorf("chartype %q: description carries the giver's \"Does not fight\" line", id)
+		}
+	}
+
+	// Schedule: the stationary charts carry none; the traceroute, the
+	// stray ping and the cage hand patrol their §1.8 / §1.9 pairs.
+	for _, id := range []string{"factor", "road-tramp", "toll-taker", "flapper", "loose-patch", "hot-aisle-crawler"} {
 		if c, ok := charts[id]; !ok {
 			t.Fatalf("chartype %q missing", id)
 		} else if len(c.Schedule) != 0 {
@@ -307,6 +329,7 @@ func TestSliceNumbers(t *testing.T) {
 	}
 	for id, wantPair := range map[string][]string{
 		"traceroute": {"routing-table", "next-hop"},
+		"stray-ping": {"routing-table", "next-hop"},
 		"cage-hand":  {"cage-row", "cold-aisle"},
 	} {
 		c, ok := charts[id]
@@ -331,11 +354,12 @@ func TestSliceNumbers(t *testing.T) {
 	}
 
 	// Authored-shape checks on the raw JSON: factor's zero combat stats
-	// are explicit keys; "schedule" appears only on the two patrollers
-	// and carries its pair; "aggressive" is present on every chart and
-	// true only on the flapper and the hot-aisle crawler; "drops"
-	// appears only on the three dropping charts with exactly their
-	// slugs; realm-less rooms omit "realm" (§1.7).
+	// are explicit keys; the two C8 givers' combat keys are dropped
+	// entirely (absent hp reads as 0); "schedule" appears only on the
+	// three patrollers and carries its pair; "aggressive" is present on
+	// every chart and true only on the flapper and the hot-aisle
+	// crawler; "drops" appears only on the three dropping charts with
+	// exactly their slugs; realm-less rooms omit "realm" (§1.7).
 	rawCharts := readJSONArray(t, filepath.Join(contentDir, "chartypes.json"))
 	wantDrops := map[string][]string{
 		"toll-taker":        {"brass-token"},
@@ -344,7 +368,21 @@ func TestSliceNumbers(t *testing.T) {
 	}
 	wantSchedules := map[string][]string{
 		"traceroute": {"routing-table", "next-hop"},
+		"stray-ping": {"routing-table", "next-hop"},
 		"cage-hand":  {"cage-row", "cold-aisle"},
+	}
+	// C8 byte-check: the givers dropped hp/damage/xp/respawn — the
+	// keys must be absent from the raw entries, not zero-valued.
+	for _, entry := range rawCharts {
+		id := rawString(entry, "id")
+		if id != "traceroute" && id != "cage-hand" {
+			continue
+		}
+		for _, key := range []string{"hp", "damage", "xp", "respawn"} {
+			if _, ok := entry[key]; ok {
+				t.Errorf("%s: %q key present, must be absent (giver never fights)", id, key)
+			}
+		}
 	}
 	for _, entry := range rawCharts {
 		id := rawString(entry, "id")
@@ -446,9 +484,11 @@ func TestSliceChartypePlacement(t *testing.T) {
 		"factor":            {room: "exchange", respawn: 0},
 		"road-tramp":        {room: "spur", respawn: 60},
 		"toll-taker":        {room: "cut", respawn: 60},
-		"traceroute":        {room: "routing-table", respawn: 60}, // §1.8: spawn starts the patrol loop
+		"traceroute":        {room: "routing-table", respawn: 0},  // C8: giver — no respawn key (patrol schedule stays)
+		"stray-ping":        {room: "routing-table", respawn: 60}, // C8: home + patrol mirrors the traceroute
 		"flapper":           {room: "leak", respawn: 60},
-		"cage-hand":         {room: "cage-row", respawn: 60}, // §1.9: spawn starts the patrol loop
+		"cage-hand":         {room: "cage-row", respawn: 0},  // C8: giver — no respawn key (patrol schedule stays)
+		"loose-patch":       {room: "cage-row", respawn: 60}, // C8: single room, no schedule
 		"hot-aisle-crawler": {room: "rack", respawn: 60},
 	}
 	for id, exp := range want {
@@ -465,10 +505,10 @@ func TestSliceChartypePlacement(t *testing.T) {
 	}
 
 	// Authored shape: factor carries no respawn key; every placed mob
-	// carries respawn 60; only the two patrollers carry schedule
+	// carries respawn 60; only the three patrollers carry schedule
 	// (§1.7, §1.8, §1.9).
 	raw := readJSONArray(t, filepath.Join(contentDir, "chartypes.json"))
-	wantSchedules := map[string]bool{"traceroute": true, "cage-hand": true}
+	wantSchedules := map[string]bool{"traceroute": true, "stray-ping": true, "cage-hand": true}
 	for _, entry := range raw {
 		id := rawString(entry, "id")
 		_, hasRespawn := entry["respawn"]
@@ -480,7 +520,11 @@ func TestSliceChartypePlacement(t *testing.T) {
 			if r := rawString(entry, "room"); r != "exchange" {
 				t.Errorf("factor: room = %q, want exchange", r)
 			}
-		case "road-tramp", "toll-taker", "traceroute", "flapper", "cage-hand", "hot-aisle-crawler":
+		case "traceroute", "cage-hand": // C8: givers dropped the key
+			if hasRespawn {
+				t.Errorf("%s: \"respawn\" key present, must be absent (giver never fights)", id)
+			}
+		case "road-tramp", "toll-taker", "stray-ping", "flapper", "loose-patch", "hot-aisle-crawler":
 			if !hasRespawn {
 				t.Errorf("%s: \"respawn\" key missing", id)
 			}

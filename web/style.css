@@ -1,5 +1,16 @@
 /* Peermoor — mobile-first, no framework, no build (§6.6). */
 
+:root {
+  --bg: #12151c; --surface: #1a1f2b; --surface-2: #232a3a; --line: #2f3850;
+  --text: #e6e9f0; --muted: #9aa4b8;
+  --accent: #5cc8ff; --accent-2: #ffc857;
+  --good: #6fdc8c; --warn: #ff8a65;
+  --people: #c792ea; --items: #ffc857;
+  --hostile: #ff5c6c; --friendly: #5ee6c8;
+  --font-ui: ui-rounded, "Nunito", "Segoe UI", system-ui, sans-serif;
+  --font-log: ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
+}
+
 *,
 *::before,
 *::after {
@@ -14,11 +25,11 @@ body {
 }
 
 body {
-  font-family: ui-monospace, "Cascadia Mono", "Source Code Pro", Menlo, Consolas, monospace;
+  font-family: var(--font-ui);
   font-size: 16px;
   line-height: 1.5;
-  color: #d8d4c8;
-  background: #14120f;
+  color: var(--text);
+  background: var(--bg);
   -webkit-text-size-adjust: 100%;
 }
 
@@ -47,14 +58,15 @@ body {
   gap: 0.5rem;
   min-height: 44px;
   padding: 0 0.5rem;
-  border-bottom: 1px solid #2c2925;
-  background: #1b1916;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  font-family: var(--font-ui);
   flex: none;
 }
 
 .world {
   font-weight: 700;
-  color: #e8e2d3;
+  color: var(--text);
   white-space: nowrap;
 }
 
@@ -64,10 +76,11 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: #9c968a;
+  color: var(--muted);
 }
 
 .feed-toggle,
+.map-toggle,
 .retry,
 .send,
 .feed-close,
@@ -77,14 +90,16 @@ body {
   min-height: 44px;
   min-width: 44px;
   font: inherit;
-  color: #d8d4c8;
-  background: #26231f;
-  border: 1px solid #3a3630;
+  font-family: var(--font-ui);
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
   border-radius: 6px;
   cursor: pointer;
 }
 
-.feed-toggle {
+.feed-toggle,
+.map-toggle {
   flex: none;
   padding: 0 0.75rem;
 }
@@ -92,18 +107,19 @@ body {
 /* hover is additive only: never the sole affordance (§6.6) */
 @media (hover: hover) {
   .feed-toggle:hover,
+  .map-toggle:hover,
   .retry:hover,
   .send:hover,
   .feed-close:hover,
   .chip:hover,
   .login-submit:hover,
   .guest:hover {
-    background: #322e28;
+    background: var(--line);
   }
 }
 
 :focus-visible {
-  outline: 2px solid #c8b98a;
+  outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
 
@@ -114,9 +130,10 @@ body {
   align-items: center;
   gap: 0.75rem;
   padding: 0.4rem 0.75rem;
-  background: #2a2118;
-  border-bottom: 1px solid #3a3630;
-  color: #e0c98a;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--line);
+  color: var(--accent-2);
+  font-family: var(--font-ui);
   flex: none;
 }
 
@@ -134,10 +151,11 @@ body {
 }
 
 /* --- stats line: content-driven single line, stats only (§6.4 +
-   browser-hud.md §1/§3; 2026-12-30 layout revision) ----------------------
+   browser-hud.md §1/§3; 2026-12-31 layout) --------------------------------
    The top block is the stats line alone — the two-column HUD (stats
-   LEFT | map RIGHT, 1px divider, 9-row reservation) is retired; the
-   map lives in the bottom action row. Content-driven height, nothing
+   LEFT | map RIGHT, 1px divider, 9-row reservation) is retired, and
+   with it the 2026-12-30 bottom action row's map: the map lives in the
+   collapsible panel below. Content-driven height, nothing
    reserved: line-height 1.5 x 16px + padding 0.5rem 0.75rem = 40px
    for the normal one-line case; no min-height, no fixed height, no
    overflow cap — it grows by exactly one line if the stats text wraps
@@ -150,20 +168,100 @@ body {
 .stats-line {
   flex: none;
   padding: 0.5rem 0.75rem;
-  border-bottom: 1px solid #2c2925;
-  background: #1b1916;
-  color: #d8d4c8;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
 }
 
-/* --- transcript: takes remaining height, scrolls, aria-live --- */
+/* HP bar (T12): a small inline track beside the stats text — the fill
+   width is set by app.js from hp/max_hp; the numeric HP stays in the
+   text (copy-out and screen readers keep the exact figure). Content-
+   driven height unchanged: inline-block, wraps with the text. */
+.hp-bar {
+  display: inline-block;
+  width: 4rem;
+  height: 0.5rem;
+  margin-left: 0.6rem;
+  vertical-align: middle;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.hp-fill {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--good);
+}
+
+/* --- rail wrapper (L5): transparent below 900, the left column at ≥900
+   -----------------------------------------------------------------------
+   display:contents on phones — .rail contributes no box and its children
+   (stats line, map panel, Here list) remain direct flex items of .app in
+   their original order, so the <900 layout is byte-for-byte 107's. At
+   ≥900 px (media query below) .rail becomes the 240px rail's box. */
+
+.rail {
+  display: contents;
+}
+
+/* --- centre wrapper (L5): same trick as .rail — no box on phones, the
+   centre column's box (log + chips + composer) at ≥900. */
+
+.centre {
+  display: contents;
+}
+
+/* --- "Here" list (L5): the rail's occupant list — desktop only.
+   Hidden below 900 so the phone column gains nothing new; app.js feeds
+   it the room block's "Also here:" line (simplest viable, gaps item 4). */
+
+.here-list {
+  display: none;
+}
+
+/* --- map panel (§6.4 L3): collapsible under the status line --------------
+   Phone: closed by default, opened from the header "map" button, the
+   open/closed choice persisted in localStorage under peermoor.map. At
+   ≥900 px the panel lives in the left rail (L5) and is forced visible
+   there regardless of the stored choice; the phone-only toggle hides —
+   see the media query at the bottom. Sibling region outside the
+   transcript: opening it resizes the pane, and app.js re-sticks the
+   scroll position in the same task (additive, rebuildChips pattern). */
+
+.map-panel {
+  flex: none;
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+
+/* --- transcript: takes remaining height, scrolls, aria-live, bottom-
+   anchored (§6.4 L2) ------------------------------------------------------
+   Short content sits at the bottom, directly above the chips: the
+   ::before spacer's auto margin absorbs the free space when the log is
+   short and collapses to 0 on overflow, so the head of a long log
+   stays reachable when scrolled up (justify-content: flex-end would
+   push it out of reach). The spacer is a pseudo-element — invisible to
+   the 500-line trim, the separator guards and childElementCount. */
 
 .transcript {
   flex: 1;
   min-height: 0;
+  display: flex;
+  flex-direction: column;
   overflow-y: auto;
   overflow-x: hidden;
   padding: 0.75rem;
+  font-family: var(--font-log);
   -webkit-overflow-scrolling: touch;
+}
+
+.transcript::before {
+  content: "";
+  margin-top: auto;
 }
 
 .transcript p {
@@ -173,7 +271,15 @@ body {
 }
 
 .transcript p.refusal {
-  color: #d8a0a0;
+  color: var(--hostile);
+}
+
+/* command echo (T06/L7): the sent line as a dim `> …` line, right
+   after its separator. Text lives in the node (copy-out keeps it);
+   dim tone = the palette's --muted secondary, clearly below
+   the --text world prose. Specificity (0,2,1), same as .sep. */
+.transcript p.echo {
+  color: var(--muted);
 }
 
 /* command separator (§6.4): empty node, CSS hairline — never text in
@@ -181,69 +287,124 @@ body {
    rule and any media-query p margin. */
 .transcript p.sep {
   margin: 0.5rem 0;
-  border-top: 1px solid #2c2925;
+  border-top: 1px solid var(--line);
 }
 
-/* --- action row: chips LEFT, map RIGHT (§6.4 + browser-hud.md §1;
-   2026-12-30 layout revision) --------------------------------------------
-   One flex row between transcript and input. Top hairline sits on the
-   row (moved from .chips) so it spans chips and map alike. Vertical
-   alignment top (align-items: flex-start) — the chips' first row never
-   shifts when a rebuild adds wrapped rows (centering rejected). Row
-   padding 0.5rem 0.75rem (the old chips-bar padding, now the row's).
-   A sibling region outside the transcript — updates never touch the
-   transcript container. No aria-live. The row never reflows into a
-   stack — no new breakpoint (§6.6): the map stays fixed 19ch flush
-   right at every width; the chips' flex box just gets narrower and
-   wraps harder (wrap, never a scrollbar). */
+/* name spans in transcript lines (T19): the server's optional line
+   spans wrap each name in <span class="n-*"> (text nodes only), keyed
+   by the C9 kind — the same colour mapping as the chips: hostile →
+   --hostile, npc → --friendly, player → --people. Colour only; the
+   line's text is complete with or without the spans. */
+.transcript .n-hostile {
+  color: var(--hostile);
+}
+
+.transcript .n-npc {
+  color: var(--friendly);
+}
+
+.transcript .n-player {
+  color: var(--people);
+}
+
+/* --- chips area: two full-width rows (§6.4 L4, 2026-12-31) ---------------
+   Supersedes the 2026-12-30 action row (chips LEFT, map RIGHT): the map
+   moved to the panel above, the chips now span the full width between
+   log and composer in at most two rows — row 1 the room-specific
+   affordances, row 2 the always-available set (contents are T10's).
+   Each row is a single line that scrolls sideways (nowrap +
+   overflow-x: auto); chips are ≥ 44 px tall and never shrink into their
+   labels (flex: none). The top hairline sits on the area and spans both
+   rows. A sibling region outside the transcript — updates never touch
+   the transcript container; the re-stick on rebuild lives in app.js. */
 
 .action-row {
+  position: relative; /* anchors the T10 `more` menu */
   display: flex;
-  align-items: flex-start;
+  flex-direction: column;
+  gap: 0.4rem;
   padding: 0.5rem 0.75rem;
-  border-top: 1px solid #2c2925;
-  background: #1b1916;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
   flex: none;
 }
 
-/* LEFT: the affordance chips — consume the row's remaining width and
-   wrap internally; gap/padding as today (the 0.75rem right padding
-   completes the 1.5rem gutter around the map's hairline). Top hairline
-   moved to the row; overflow guard kept (wrap, never a scrollbar). */
 .chips {
   display: flex;
-  flex: 1;
-  min-width: 0;
-  flex-wrap: wrap;
+  flex: none;
+  flex-wrap: nowrap;
+  overflow-x: auto;
   gap: 0.4rem;
-  padding: 0.5rem 0.75rem;
-  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* an empty row (no chips of that kind) takes no space */
+.chips:empty {
+  display: none;
 }
 
 .chip {
+  flex: none;
   padding: 0.4rem 0.7rem;
   white-space: nowrap;
 }
 
 .chip.secondary {
-  background: #1f1d1a;
-  color: #9c968a;
+  background: var(--surface);
+  color: var(--muted);
 }
 
-/* RIGHT: the map — fixed 19-char width and 9-row height (glyph/
+/* chips coloured by kind (T12) — label text untouched (icon + name);
+   the class rides the affordance's optional `kind` field (hostile|npc|
+   player, ws.go) or the verb for ground items. Mapping: hostile →
+   --hostile, npc → --friendly, player → --people, items → --items.
+   Declared after the shared button rule so they win the cascade. */
+.chip-hostile {
+  color: var(--hostile);
+}
+
+.chip-npc {
+  color: var(--friendly);
+}
+
+.chip-player {
+  color: var(--people);
+}
+
+.chip-item {
+  color: var(--items);
+}
+
+/* the `more` menu (T10): a client-built sibling of the chips rows,
+   floating above the action row; closes after a pick. Buttons reuse
+   the .chip base (≥ 44 px). [hidden] must beat the flex display. */
+.more-menu {
+  position: absolute;
+  left: 0.75rem;
+  bottom: calc(100% + 0.4rem);
+  display: flex;
+  gap: 0.4rem;
+  padding: 0.4rem;
+  z-index: 6;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.more-menu[hidden] {
+  display: none;
+}
+
+/* the map element — fixed 19-char width and 9-row height (glyph/
    viewport/fog rules browser-hud.md §2, unchanged; they move with the
-   element). The row's height floor, also reserved from first paint,
-   before the first `map` frame fills it. Border-left + padding-left:
-   the divider vocabulary — the chips' 0.75rem right padding completes
-   a 1.5rem gutter around the hairline. The map never shrinks, at any
-   size. */
+   element). It lives in the map panel above; the action row's divider
+   vocabulary (border-left + padding-left against the chips) is retired
+   with the 2026-12-31 layout. The map never shrinks, at any size. */
 .hud-map {
-  flex: none;
   width: 19ch;
   height: calc(9 * 1.5em);
-  padding-left: 0.75rem;
-  border-left: 1px solid #2c2925;
-  color: #b8b2a4;
+  color: var(--muted);
+  font-family: var(--font-log);
 }
 
 .hud-map-row {
@@ -253,7 +414,7 @@ body {
 
 /* the player cell only — flat colour, accent not inverse (§2) */
 .hud-map-row .you {
-  color: #c8b98a;
+  color: var(--accent-2);
 }
 
 /* --- composer: pinned to the bottom of the column (§6.6) --- */
@@ -263,13 +424,13 @@ body {
   align-items: center;
   gap: 0.5rem;
   padding: 0.5rem 0.75rem calc(0.5rem + env(safe-area-inset-bottom));
-  border-top: 1px solid #2c2925;
-  background: #1b1916;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
   flex: none;
 }
 
 .prompt-mark {
-  color: #9c968a;
+  color: var(--muted);
   flex: none;
 }
 
@@ -280,9 +441,10 @@ body {
   /* ≥16px prevents iOS focus zoom (§6.6) */
   font-size: 16px;
   font: inherit;
-  color: #e8e2d3;
-  background: #14120f;
-  border: 1px solid #3a3630;
+  font-family: var(--font-ui);
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
   border-radius: 6px;
   padding: 0 0.6rem;
 }
@@ -304,19 +466,19 @@ body {
   align-items: center;
   gap: 0.75rem;
   padding: 1.5rem 1.25rem calc(1.5rem + env(safe-area-inset-bottom));
-  background: #14120f;
+  background: var(--bg);
   overflow-y: auto;
 }
 
 .login-title {
   margin: 0;
   font-size: 1.5rem;
-  color: #e8e2d3;
+  color: var(--text);
 }
 
 .login-note {
   margin: 0 0 0.5rem;
-  color: #9c968a;
+  color: var(--muted);
 }
 
 #login-form {
@@ -329,16 +491,16 @@ body {
 
 .login-label {
   font-size: 0.85rem;
-  color: #9c968a;
+  color: var(--muted);
 }
 
 .login-field {
   min-height: 44px;
   font-size: 16px;
   font: inherit;
-  color: #e8e2d3;
-  background: #1b1916;
-  border: 1px solid #3a3630;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line);
   border-radius: 6px;
   padding: 0 0.6rem;
 }
@@ -354,7 +516,9 @@ body {
   width: 100%;
 }
 
-/* --- feed: overlay sheet on mobile (§6.5) --- */
+/* --- feed: overlay sheet on mobile (§6.5); inside .app so the ≥1200
+   grid can claim it as the third column (fixed positioning below 1200
+   keeps the phone overlay and the 900–1199 toggle panel unchanged). */
 
 .feed {
   position: fixed;
@@ -362,7 +526,7 @@ body {
   z-index: 40;
   display: flex;
   flex-direction: column;
-  background: #1b1916;
+  background: var(--surface);
   padding-top: env(safe-area-inset-top);
   padding-bottom: env(safe-area-inset-bottom);
 }
@@ -373,12 +537,12 @@ body {
   justify-content: space-between;
   min-height: 44px;
   padding: 0 0.5rem 0 0.75rem;
-  border-bottom: 1px solid #2c2925;
+  border-bottom: 1px solid var(--line);
 }
 
 .feed-title {
   font-weight: 700;
-  color: #e8e2d3;
+  color: var(--text);
 }
 
 .feed-close {
@@ -397,48 +561,150 @@ body {
 
 .feed-list li {
   padding: 0.3rem 0;
-  border-bottom: 1px solid #221f1b;
-  color: #b8b2a4;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
   overflow-wrap: anywhere;
 }
 
 .feed-empty {
   padding: 0.75rem;
-  color: #6f6a60;
+  color: var(--muted);
 }
 
+/* scrim: token background at 55% via opacity (the authority block has
+   no alpha colour — same visual weight as the retired rgba black). */
 .backdrop {
   position: fixed;
   inset: 0;
   z-index: 35;
-  background: rgba(0, 0, 0, 0.55);
+  background: var(--bg);
+  opacity: 0.55;
 }
 
-/* --- desktop: one 900px breakpoint — 720px column + 320px feed --- */
+/* --- desktop ≥900: three-column grid (L5) ---------------------------------
+   Two breakpoints total (§6.6): 900 and 1200. At ≥900 the page is a grid
+   — left rail 240px (map, stats, "Here"), centre (log capped 72ch,
+   chips, composer) — and the feed stays behind its header toggle until
+   1200. The socket-failure bar (#status) keeps its own element and
+   spans the grid under the header; the header spans all columns (its
+   desktop placement is a gap in L1–L5 — executor: span, simplest). */
 
 @media (min-width: 900px) {
   .app {
-    max-width: 720px;
-    margin: 0 auto;
-    border-left: 1px solid #2c2925;
-    border-right: 1px solid #2c2925;
+    display: grid;
+    grid-template-columns: 240px minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(0, 1fr);
+  }
+
+  .header {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+
+  .status {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  /* the left rail's box — display:contents on phones, real box here.
+     Scrollable so a short viewport scrolls the rail, never the page;
+     min-height 0 + overflow keep its content out of the track's
+     intrinsic sizing. */
+  .rail {
+    display: flex;
+    flex-direction: column;
+    grid-column: 1;
+    grid-row: 3;
+    min-height: 0;
+    overflow-y: auto;
+    background: var(--surface);
+    border-right: 1px solid var(--line);
+  }
+
+  /* L5 rail listing: map, status, "Here". order applies only at ≥900 —
+     below, display:contents leaves the phone's order untouched. */
+  .map-panel {
+    order: 1;
+  }
+
+  .stats-line {
+    order: 2;
+  }
+
+  .here-list {
+    order: 3;
+    display: block;
+    padding: 0.5rem 0.75rem;
+    color: var(--text);
+    overflow-wrap: anywhere;
+  }
+
+  /* centre column (L5): log (flex:1, capped 72ch) over chips and
+     composer — the flex stack the phone already uses, now boxed */
+  .centre {
+    display: flex;
+    flex-direction: column;
+    grid-column: 2;
+    grid-row: 3;
+    min-height: 0;
   }
 
   .transcript p {
     max-width: 72ch;
   }
 
-  /* feed becomes a right-hand side panel (§6.5) */
+  /* L3: the map always shows in the rail, whatever the phone's stored
+     peermoor.map choice says; the collapsible behaviour and its header
+     button are phone-only. The attribute selector beats the global
+     [hidden] rule (same !important, higher specificity). */
+  .map-panel[hidden] {
+    display: block !important;
+  }
+
+  .map-toggle {
+    display: none;
+  }
+
+  /* feed: right-hand panel (§6.5), 300px, behind its toggle from 900
+     to 1199 — an overlay sheet pinned to the right edge */
   .feed {
     inset: 0 0 0 auto;
-    width: 320px;
-    border-left: 1px solid #2c2925;
+    width: 300px;
+    border-left: 1px solid var(--line);
     z-index: 20;
   }
 
   /* no backdrop on desktop */
   .backdrop {
     display: none !important;
+  }
+}
+
+/* --- desktop ≥1200: the feed joins the grid, always visible (L5) --------
+   Third column 300px; the panel shows without clicking (its [hidden]
+   state is overridden the same way the map panel's is at ≥900), and the
+   toggle/close controls — which only ever drove the overlay era — go
+   with it. 900–1199 stays exactly as above: feed behind the toggle. */
+
+@media (min-width: 1200px) {
+  .app {
+    grid-template-columns: 240px minmax(0, 1fr) 300px;
+  }
+
+  .feed {
+    position: static;
+    grid-column: 3;
+    grid-row: 3;
+    min-height: 0;
+  }
+
+  .feed[hidden] {
+    display: flex !important;
+  }
+
+  .feed-toggle,
+  .feed-close {
+    display: none;
   }
 }
 

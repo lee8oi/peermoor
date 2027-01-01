@@ -6,7 +6,7 @@ package engine
 // after the batch; the owner's same-itemtype dead-end retired for
 // single-item get (first copy, then the next); cross-itemtype ties,
 // the container form, and inspect's distinct-itemtype refusal
-// unchanged. Counts ride the pins (41 verbs / 30 event types).
+// unchanged. Counts ride the pins (43 verbs / 30 event types).
 
 import (
 	"testing"

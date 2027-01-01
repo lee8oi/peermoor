@@ -151,15 +151,18 @@ func TestLookingGlassNewestFiveOldestFirst(t *testing.T) {
 	}
 }
 
-// TestLookingGlassAuthorResolution pins the author rendering: the
-// character record's display name, or "unknown" when the record is
-// gone (a disconnected guest, an unknown id).
+// TestLookingGlassAuthorResolution pins the author rendering (T13):
+// the notice's stored display name when set (captured at post time —
+// a disconnected guest keeps theirs), else the snapshot character
+// record's display name by id (older notices), else "someone" — the
+// read-back never renders "unknown".
 func TestLookingGlassAuthorResolution(t *testing.T) {
 	e := newTestEngine(44)
 	e.st.Notices = nil
 	e.st.Notices = append(e.st.Notices,
 		store.Notice{ID: "n_1", Author: "ch_aaa", Text: "by alice"},
 		store.Notice{ID: "n_2", Author: "ch_gone", Text: "by nobody"},
+		store.Notice{ID: "n_3", Author: "ch_gone", AuthorName: "sprocket", Text: "by guest"},
 	)
 	sink := NewSink(8)
 	e.Subscribe("ch_aaa", sink)
@@ -172,7 +175,8 @@ func TestLookingGlassAuthorResolution(t *testing.T) {
 	g := lookingGlass(linesItem(t, collect(sink)))
 	want := []string{
 		`On the looking glass: "by alice" — alice.`,
-		`On the looking glass: "by nobody" — unknown.`,
+		`On the looking glass: "by nobody" — someone.`,
+		`On the looking glass: "by guest" — sprocket.`,
 	}
 	if len(g) != len(want) {
 		t.Fatalf("glass lines = %q, want %q", g, want)
@@ -181,6 +185,41 @@ func TestLookingGlassAuthorResolution(t *testing.T) {
 		if g[i] != want[i] {
 			t.Errorf("line %d = %q, want %q", i, g[i], want[i])
 		}
+	}
+	if joined := strings.Join(g, "\n"); strings.Contains(joined, "unknown") {
+		t.Errorf("glass output must never say \"unknown\": %q", joined)
+	}
+}
+
+// TestNoticeAuthorNameStoredAtPost pins T13's notice write: the
+// author's display name rides the record from post time, so the
+// read-back keeps it after the guest-style record removal — while the
+// Author id stays for old records and id-based logic.
+func TestNoticeAuthorNameStoredAtPost(t *testing.T) {
+	e := newTestEngine(45)
+	e.st.Notices = nil
+	sink := NewSink(8)
+	e.Subscribe("ch_aaa", sink)
+	defer func() {
+		e.Unsubscribe(sink)
+		sink.Close()
+	}()
+
+	runLine(t, e, sink, "notice guest book closes")
+	firstEvent(t, sink) // notice.posted
+
+	n := e.st.Notices[0]
+	if n.Author != "ch_aaa" || n.AuthorName != "alice" || n.Text != "guest book closes" {
+		t.Errorf("notice = %+v, want Author ch_aaa, AuthorName alice, the posted text", n)
+	}
+
+	// The record goes the way of a disconnected guest: the stored
+	// name still renders.
+	delete(e.st.Characters, "ch_aaa")
+	g := glassLines(BuildSnapshot(e.st, e.world))
+	want := `On the looking glass: "guest book closes" — alice.`
+	if len(g) != 1 || g[0] != want {
+		t.Errorf("glass = %q, want [%q]", g, want)
 	}
 }
 

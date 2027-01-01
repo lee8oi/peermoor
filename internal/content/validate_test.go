@@ -309,6 +309,59 @@ func TestValidateRule7Price(t *testing.T) {
 	}
 }
 
+// C8: a quest giver's chart never fights — ruleNumbers refuses a
+// giver with hp > 0 or damage > 0, accepts an hp-0 (absent) giver,
+// and leaves a non-giver fighter alone. The shipped givers ride the
+// accepted path (TestValidateShippedContent).
+func TestValidateRule7GiverNeverFights(t *testing.T) {
+	// hp > 0 giver refused (the only error in this world).
+	w := validWorld()
+	w.Chartypes = append(w.Chartypes,
+		Chartype{ID: "brawler", Name: "a brawler", Description: "d", HP: 8})
+	w.Quests = []Quest{{
+		ID: "q-brawl", Name: "Brawl", Giver: "brawler",
+		Steps: []QuestStep{{Kind: StepGoto, Target: "exchange"}},
+	}}
+	errs := Validate(w)
+	if len(errs) != 1 {
+		t.Fatalf("hp>0 giver: got %d errors, want 1: %v", len(errs), errs)
+	}
+	assertHas(t, errs, `chartype "brawler": quest giver must have hp 0 and damage 0`)
+
+	// damage > 0 giver refused (hp > 0 keeps rule 7's hp-0 clause
+	// out of this world, so the giver check is the only error).
+	w = validWorld()
+	w.Chartypes = append(w.Chartypes,
+		Chartype{ID: "hitter", Name: "a hitter", Description: "d", HP: 5, Damage: 2})
+	w.Quests = []Quest{{
+		ID: "q-hit", Name: "Hit", Giver: "hitter",
+		Steps: []QuestStep{{Kind: StepGoto, Target: "exchange"}},
+	}}
+	errs = Validate(w)
+	if len(errs) != 1 {
+		t.Fatalf("damage>0 giver: got %d errors, want 1: %v", len(errs), errs)
+	}
+	assertHas(t, errs, `chartype "hitter": quest giver must have hp 0 and damage 0`)
+
+	// hp 0 (absent) + damage 0 giver accepted: no errors at all.
+	w = validWorld()
+	w.Quests = []Quest{{
+		ID: "q-calm", Name: "Calm", Giver: "factor",
+		Steps: []QuestStep{{Kind: StepGoto, Target: "exchange"}},
+	}}
+	if errs := Validate(w); len(errs) != 0 {
+		t.Fatalf("hp0 giver refused: %v", errs)
+	}
+
+	// The same fighter is legal while no quest names it as giver.
+	w = validWorld()
+	w.Chartypes = append(w.Chartypes,
+		Chartype{ID: "brawler", Name: "a brawler", Description: "d", HP: 8})
+	if errs := Validate(w); len(errs) != 0 {
+		t.Fatalf("non-giver fighter refused: %v", errs)
+	}
+}
+
 func TestValidateRuleOrder(t *testing.T) {
 	// One violation per rule (rule 6 contributes three rooms); the
 	// returned slice must be ordered 1,2,3,4,5,6…,7.

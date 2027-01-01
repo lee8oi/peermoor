@@ -35,11 +35,7 @@
     "id": "traceroute",
     "name": "a traceroute",
     "description": "A traceroute walking the path in order. Patrols the Routing Table and the Next Hop. Does not fight.",
-    "hp": 8,
-    "damage": 2,
-    "xp": 5,
     "room": "routing-table",
-    "respawn": 60,
     "aggressive": false,
     "schedule": ["routing-table", "next-hop"],
     "dialogue": [
@@ -48,6 +44,18 @@
         "response": "Walk the path north through the Next Hop to the Blackhole, break the flapper at the Leak, and bring back a prefix. That is the commission."
       }
     ]
+  },
+  {
+    "id": "stray-ping",
+    "name": "a stray ping",
+    "description": "A stray ping loose on the routing path. Snaps back when struck.",
+    "hp": 8,
+    "damage": 2,
+    "xp": 5,
+    "room": "routing-table",
+    "respawn": 60,
+    "aggressive": false,
+    "schedule": ["routing-table", "next-hop"]
   },
   {
     "id": "flapper",
@@ -65,11 +73,7 @@
     "id": "cage-hand",
     "name": "a cage hand",
     "description": "A cage hand working the row. Patrols the Cage Row and the Cold Aisle. Does not fight.",
-    "hp": 12,
-    "damage": 3,
-    "xp": 8,
     "room": "cage-row",
-    "respawn": 60,
     "aggressive": false,
     "schedule": ["cage-row", "cold-aisle"],
     "dialogue": [
@@ -78,6 +82,17 @@
         "response": "Walk the cold aisle to the rack, break the crawler, and bring back a jumper. That is the commission."
       }
     ]
+  },
+  {
+    "id": "loose-patch",
+    "name": "a loose patch cable",
+    "description": "A loose patch cable trailing across the Cage Row. Lashes back when disturbed.",
+    "hp": 12,
+    "damage": 3,
+    "xp": 5,
+    "room": "cage-row",
+    "respawn": 60,
+    "aggressive": false
   },
   {
     "id": "hot-aisle-crawler",

@@ -2,12 +2,15 @@ package transport
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/lee8oi/peermoor/internal/content"
 	"github.com/lee8oi/peermoor/internal/engine"
 	"github.com/lee8oi/peermoor/internal/event"
 	"github.com/lee8oi/peermoor/internal/store"
@@ -180,10 +183,10 @@ func TestWSLoginOrderingAndState(t *testing.T) {
 	if strings.Join(got, ",") != strings.Join(wantAff, ",") {
 		t.Errorf("affordances = %v, want %v", got, wantAff)
 	}
-	// First chip label is the direction (§6.2 example).
+	// First chip label carries the C9-style arrow (T10).
 	first := aff[0].(map[string]any)
-	if first["label"] != "north" {
-		t.Errorf("go label = %v, want north", first["label"])
+	if first["label"] != "→ north" {
+		t.Errorf("go label = %v, want → north", first["label"])
 	}
 }
 
@@ -204,6 +207,12 @@ func TestWSGuestWelcome(t *testing.T) {
 	name, _ := welcome["name"].(string)
 	if !strings.HasPrefix(name, "guest-") || len(name) != len("guest-")+4 {
 		t.Errorf("guest name = %q, want guest-<4 letters>", name)
+	}
+	// T16 item 3: no resume token on the guest path — a guest record
+	// dies with the connection, so a token could never resolve. The
+	// account path still issues one (TestWSLoginOrderingAndState).
+	if tok, _ := welcome["token"].(string); tok != "" {
+		t.Errorf("guest welcome token = %q, want empty", tok)
 	}
 	wantKind(t, lines, "lines")
 	wantKind(t, state, "state")
@@ -237,6 +246,60 @@ func TestWSWrongPasswordThenRetry(t *testing.T) {
 	wantKind(t, welcome, "welcome")
 }
 
+// TestWSNameCheckProbe pins T15's pre-login name probe: one kind in,
+// one bool out — exists:false for a name no account holds (the
+// confirm field's cue), exists:true for one that does (the client
+// keeps today's submit path) — and the probe never disturbs that
+// path: the same connection then logs the existing account in
+// exactly as before, welcome first, no confirm step on the wire.
+// After a session is live the probe is out of place — protocol
+// error, like attach/login/guest.
+func TestWSNameCheckProbe(t *testing.T) {
+	st := newStubStore()
+	st.accounts["alice"] = "secret"
+	_, ts := wsTestServer(t, st, aliceAt("gate"))
+
+	conn := dialWS(t, ts)
+
+	sendFrame(t, conn, map[string]any{"kind": "namecheck", "name": "newbie"})
+	m := readFrame(t, conn)
+	wantKind(t, m, "nameresult")
+	if m["exists"] != false {
+		t.Errorf("exists for unknown name = %v, want false", m["exists"])
+	}
+
+	// A probe without a name (or with an empty one) answers the same
+	// bool — the field can only be revealed by an explicit "new".
+	sendFrame(t, conn, map[string]any{"kind": "namecheck"})
+	m = readFrame(t, conn)
+	wantKind(t, m, "nameresult")
+	if m["exists"] != false {
+		t.Errorf("exists for empty name = %v, want false", m["exists"])
+	}
+
+	sendFrame(t, conn, map[string]any{"kind": "namecheck", "name": "alice"})
+	m = readFrame(t, conn)
+	wantKind(t, m, "nameresult")
+	if m["exists"] != true {
+		t.Errorf("exists for alice = %v, want true", m["exists"])
+	}
+
+	// Existing-name login, unchanged: welcome answers the login
+	// envelope exactly as it does with no probe having run.
+	welcome, _, _ := loginWS(t, conn, "alice", "secret")
+	wantKind(t, welcome, "welcome")
+	if welcome["name"] != "alice" {
+		t.Errorf("welcome name = %v, want alice", welcome["name"])
+	}
+
+	sendFrame(t, conn, map[string]any{"kind": "namecheck", "name": "alice"})
+	m = readFrame(t, conn)
+	wantKind(t, m, "error")
+	if m["text"] != "protocol error" {
+		t.Errorf("post-login probe error = %v, want protocol error", m["text"])
+	}
+}
+
 func TestWSLoginCreatesUnknownAccount(t *testing.T) {
 	// §6.2 has no confirm step: the first login's password creates the
 	// account (flagged design decision). The fixture binds newbie to
@@ -248,7 +311,7 @@ func TestWSLoginCreatesUnknownAccount(t *testing.T) {
 	})
 
 	conn := dialWS(t, ts)
-	welcome, _, _ := loginWS(t, conn, "newbie", "pw1")
+	welcome, _, _ := loginWS(t, conn, "newbie", "password1")
 	wantKind(t, welcome, "welcome")
 
 	st.mu.Lock()
@@ -446,7 +509,7 @@ func TestWSInputRefusalAndLook(t *testing.T) {
 	sendFrame(t, conn, map[string]any{"kind": "input", "line": "bogus"})
 	ref := readFrame(t, conn)
 	wantKind(t, ref, "refusal")
-	if ref["text"] != "You don't know how to do that." {
+	if ref["text"] != "You don't know how to do that. Try 'help'." {
 		t.Errorf("refusal text = %v", ref["text"])
 	}
 
@@ -887,16 +950,19 @@ func TestWSUnknownKindIsProtocolError(t *testing.T) {
 	}
 }
 
-// TestWSF8InvalidNewAccountRefused pins §4.9.6 at the WS entry point:
-// the auto-create path (no confirm step, §6.2) refuses an invalid
-// password and an invalid name with "store unavailable" — the
-// account is never created. Short password on an EXISTING account is
-// TestWSWrongPasswordThenRetry's "No such account." (Authenticate
-// never matches an invalid password).
-func TestWSF8InvalidNewAccountRefused(t *testing.T) {
-	cases := []struct{ name, pw string }{
-		{"shorty", "abc"},           // password under 8 runes (§4.9.6)
-		{"Bad_Name!", "longenough"}, // outside [a-z0-9][a-z0-9-]{1,23}
+// TestWSF8InvalidNewAccountExplains pins §4.9.6 + A1 at the WS entry
+// point: the auto-create path (no confirm step, §6.2) refuses an
+// invalid password and an invalid name with {"kind":"error","text":
+// "<that message>"} — the store's own words, never "store
+// unavailable" — the connection stays open so the player can retry,
+// and the account is never created. Short password on an EXISTING
+// account is TestWSWrongPasswordThenRetry's "No such account."
+// (Authenticate never matches an invalid password).
+func TestWSF8InvalidNewAccountExplains(t *testing.T) {
+	cases := []struct{ name, pw, want string }{
+		{"shorty", "abc", "password must be at least 8 characters"},
+		{"bad name!", "longenough",
+			"account name may contain only letters, digits and hyphens, starting with a letter or digit"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -912,12 +978,399 @@ func TestWSF8InvalidNewAccountRefused(t *testing.T) {
 			})
 			m := readFrame(t, conn)
 			wantKind(t, m, "error")
-			if m["text"] != "store unavailable" {
-				t.Errorf("error text = %v, want store unavailable", m["text"])
+			if m["text"] != tc.want {
+				t.Errorf("error text = %v, want %q", m["text"], tc.want)
+			}
+			// The connection stays open: the same login retries and
+			// is refused again with the same message.
+			sendFrame(t, conn, map[string]any{
+				"kind": "login", "name": tc.name, "password": tc.pw,
+			})
+			m2 := readFrame(t, conn)
+			wantKind(t, m2, "error")
+			if m2["text"] != tc.want {
+				t.Errorf("retry error text = %v, want %q", m2["text"], tc.want)
 			}
 			if n := len(real.State().Accounts); n != 0 {
-				t.Errorf("accounts = %d, want 0 (store.Create refused)", n)
+				t.Errorf("accounts = %d, want 0 (sign-up refused)", n)
 			}
 		})
+	}
+}
+
+// TestWSStoreFailureSaysUnavailable pins A1's other half at the WS
+// entry point: a genuine store-seam failure on sign-up still answers
+// {"kind":"error","text":"store unavailable"} — and only that.
+func TestWSStoreFailureSaysUnavailable(t *testing.T) {
+	st := newStubStore()
+	st.createErr = errors.New("store: disk on fire")
+	_, ts := wsTestServer(t, st, nil)
+
+	conn := dialWS(t, ts)
+	sendFrame(t, conn, map[string]any{
+		"kind": "login", "name": "newbie", "password": "longenough",
+	})
+	m := readFrame(t, conn)
+	wantKind(t, m, "error")
+	if m["text"] != "store unavailable" {
+		t.Errorf("error text = %v, want store unavailable", m["text"])
+	}
+
+	st.mu.Lock()
+	created := len(st.created)
+	st.mu.Unlock()
+	if created != 0 {
+		t.Errorf("created = %d, want 0", created)
+	}
+}
+
+// --- T10 contextual chips (L4 rows + C9 kinds) ----------------------------
+
+// affordServer serves /ws over an engine with an EXPLICIT world —
+// the T10 fixtures need chartypes the shared testWorld does not carry.
+func affordServer(t *testing.T, world *content.World, mutate func(*store.State)) *httptest.Server {
+	t.Helper()
+	st := newStubStore()
+	st.accounts["alice"] = "secret" // existing-account login path (no T03 sign-up validation)
+	state := testState()
+	if mutate != nil {
+		mutate(state)
+	}
+	eng := engine.New(state, world, event.New(), nil, 1)
+	go eng.Run()
+	t.Cleanup(func() { _ = eng.Shutdown(2 * time.Second) })
+	mux := http.NewServeMux()
+	mux.HandleFunc("/ws", New(st, eng).HandleWS)
+	ts := httptest.NewServer(mux)
+	t.Cleanup(ts.Close)
+	return ts
+}
+
+// chip is one decoded affordance entry for want-chips comparisons;
+// kind "" = the optional field is absent.
+type chip struct{ verb, arg, label, kind string }
+
+// readChips decodes a state frame's affordances in payload order.
+func readChips(t *testing.T, state map[string]any) []chip {
+	t.Helper()
+	aff, ok := state["affordances"].([]any)
+	if !ok {
+		t.Fatalf("state has no affordances array: %v", state)
+	}
+	out := make([]chip, 0, len(aff))
+	for _, a := range aff {
+		m, _ := a.(map[string]any)
+		c := chip{
+			verb:  m["verb"].(string),
+			arg:   m["arg"].(string),
+			label: m["label"].(string),
+		}
+		if k, ok := m["kind"].(string); ok {
+			c.kind = k
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// TestWSAffordancesContextRow pins T10 row 1 in a wild room: the
+// arrow exit chip, per-character C9-kind look chips (⚔ hostile, ●
+// npc, @ player), an `attack` chip ONLY for the hostile (never the
+// peaceful NPC, never a player), the ▣ ground item, and the pack/me
+// row-2 labels. No `talk`/`more` entries: neither fixture chartype
+// carries dialogue (T10b gates talk on the snapshot's
+// DialogueChartypes set — see TestWSAffordancesTalkChip) and `more`
+// is client-built.
+func TestWSAffordancesContextRow(t *testing.T) {
+	w := testWorld()
+	w.Chartypes = []content.Chartype{
+		{ID: "tramp", Name: "a road-tramp", Description: "d", HP: 10, Damage: 2, Room: "spur"},
+		{ID: "helper", Name: "a helper", Description: "d", HP: 0, Room: "spur"},
+	}
+	ts := affordServer(t, w, func(state *store.State) {
+		addCharacter(state, "ch_alice", "alice", "spur")
+		addCharacter(state, "ch_bob", "bob", "spur")
+		state.Items = append(state.Items,
+			store.Item{ID: "i_brass", Itemtype: "brass-token", Room: "spur"})
+	})
+
+	conn := dialWS(t, ts)
+	_, _, state := loginWS(t, conn, "alice", "secret")
+
+	// Characters in name order (view.Characters sorts by display
+	// name): a helper, a road-tramp, bob — alice is the observer.
+	want := []chip{
+		{verb: "go", arg: "south", label: "→ south"},
+		{verb: "look", arg: "a helper", label: "● a helper", kind: "npc"},
+		{verb: "look", arg: "a road-tramp", label: "⚔ a road-tramp", kind: "hostile"},
+		{verb: "attack", arg: "a road-tramp", label: "attack a road-tramp", kind: "hostile"},
+		{verb: "look", arg: "bob", label: "@ bob", kind: "player"},
+		{verb: "get", arg: "a brass token", label: "▣ a brass token"},
+		{verb: "look", label: "look"},
+		{verb: "inventory", label: "pack"},
+		{verb: "status", label: "me"},
+		{verb: "help", label: "help"},
+	}
+	got := readChips(t, state)
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("affordances =\n%+v\nwant\n%+v", got, want)
+	}
+}
+
+// TestWSAffordancesExchangeFeatures pins T10's exchange place
+// features: ▤ broker (sends list) and ▤ glass (sends look glass)
+// alongside the broker's ● look chip — and, because factor is never
+// hostile (hp 0), no attack chip anywhere in the room.
+func TestWSAffordancesExchangeFeatures(t *testing.T) {
+	w := testWorld()
+	w.Chartypes = []content.Chartype{
+		{ID: "factor", Name: "the broker", Description: "d", HP: 0, Room: "exchange"},
+	}
+	ts := affordServer(t, w, aliceAt("exchange"))
+
+	conn := dialWS(t, ts)
+	_, _, state := loginWS(t, conn, "alice", "secret")
+
+	want := []chip{
+		{verb: "go", arg: "north", label: "→ north"},
+		{verb: "look", arg: "the broker", label: "● the broker", kind: "npc"},
+		{verb: "list", label: "▤ broker"},
+		{verb: "look", arg: "glass", label: "▤ glass"},
+		{verb: "look", label: "look"},
+		{verb: "inventory", label: "pack"},
+		{verb: "status", label: "me"},
+		{verb: "help", label: "help"},
+	}
+	got := readChips(t, state)
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("affordances =\n%+v\nwant\n%+v", got, want)
+	}
+	// The optional kind field never rides the fixed row or the
+	// argless feature entries — the §3.4 shape stays intact there.
+	aff, _ := state["affordances"].([]any)
+	for _, a := range aff {
+		m := a.(map[string]any)
+		if _, has := m["kind"]; has && m["arg"] == "" {
+			t.Errorf("kind on argless entry: %v", m)
+		}
+	}
+}
+
+// TestWSAffordancesTalkChip pins T10b: a peaceful NPC whose chartype
+// carries dialogue gets a `talk <name>` chip immediately after its
+// look chip — and ONLY that NPC: the dialogue-less npc, both hostile
+// npcs (even one carrying dialogue), and the player never do. The
+// chip is the plain §3.4 triple with the C9 kind, so web/app.js needs
+// no change (rebuildChips keeps any arg-bearing chip in row 1).
+func TestWSAffordancesTalkChip(t *testing.T) {
+	w := testWorld()
+	w.Chartypes = []content.Chartype{
+		{ID: "helper", Name: "a helper", Description: "d", HP: 0, Room: "spur"},
+		{ID: "quest-giver", Name: "a quest-giver", Description: "d", HP: 0, Room: "spur",
+			Dialogue: []content.DialogueEntry{{Keywords: []string{"hi"}, Response: "hello"}}},
+		{ID: "raider", Name: "a raider", Description: "d", HP: 10, Damage: 3, Room: "spur",
+			Dialogue: []content.DialogueEntry{{Keywords: []string{"hi"}, Response: "no"}}},
+		{ID: "tramp", Name: "a road-tramp", Description: "d", HP: 10, Damage: 2, Room: "spur"},
+	}
+	ts := affordServer(t, w, func(state *store.State) {
+		addCharacter(state, "ch_alice", "alice", "spur")
+		addCharacter(state, "ch_bob", "bob", "spur")
+	})
+
+	conn := dialWS(t, ts)
+	_, _, state := loginWS(t, conn, "alice", "secret")
+
+	// Characters in name order: a helper, a quest-giver, a raider, a
+	// road-tramp, bob — alice is the observer. The quest-giver's talk
+	// chip sits right after its look chip; the hostile WITH dialogue
+	// (raider) still gets no talk chip — kind gates first.
+	want := []chip{
+		{verb: "go", arg: "south", label: "→ south"},
+		{verb: "look", arg: "a helper", label: "● a helper", kind: "npc"},
+		{verb: "look", arg: "a quest-giver", label: "● a quest-giver", kind: "npc"},
+		{verb: "talk", arg: "a quest-giver", label: "talk a quest-giver", kind: "npc"},
+		{verb: "look", arg: "a raider", label: "⚔ a raider", kind: "hostile"},
+		{verb: "attack", arg: "a raider", label: "attack a raider", kind: "hostile"},
+		{verb: "look", arg: "a road-tramp", label: "⚔ a road-tramp", kind: "hostile"},
+		{verb: "attack", arg: "a road-tramp", label: "attack a road-tramp", kind: "hostile"},
+		{verb: "look", arg: "bob", label: "@ bob", kind: "player"},
+		{verb: "look", label: "look"},
+		{verb: "inventory", label: "pack"},
+		{verb: "status", label: "me"},
+		{verb: "help", label: "help"},
+	}
+	got := readChips(t, state)
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("affordances =\n%+v\nwant\n%+v", got, want)
+	}
+}
+
+// --- T19 line spans (C9 names on WS lines) ---------------------------------
+
+// readLineSpans reads one `lines` frame and returns its lines plus the
+// optional parallel spans array (nil when the frame omits the field —
+// a span-ignoring client sees exactly these lines either way).
+func readLineSpans(t *testing.T, conn *ws.Conn) (lines []string, spans [][]map[string]any) {
+	t.Helper()
+	m := readFrame(t, conn)
+	wantKind(t, m, "lines")
+	raw, _ := m["lines"].([]any)
+	for _, l := range raw {
+		lines = append(lines, l.(string))
+	}
+	if s, ok := m["spans"].([]any); ok {
+		for _, perLine := range s {
+			if perLine == nil {
+				spans = append(spans, nil)
+				continue
+			}
+			arr, _ := perLine.([]any)
+			var got []map[string]any
+			for _, one := range arr {
+				got = append(got, one.(map[string]any))
+			}
+			spans = append(spans, got)
+		}
+	}
+	return lines, spans
+}
+
+// wantSpan pins one span entry: exact offsets into the final line text
+// and the C9 kind — and that the range covers the expected name.
+func wantSpan(t *testing.T, line string, sp map[string]any, start, end int, kind, name string) {
+	t.Helper()
+	if int(sp["start"].(float64)) != start || int(sp["end"].(float64)) != end {
+		t.Errorf("span = %v, want [%d,%d) in %q", sp, start, end, line)
+	}
+	if sp["kind"] != kind {
+		t.Errorf("span kind = %v, want %q in %q", sp["kind"], kind, line)
+	}
+	if line[start:end] != name {
+		t.Errorf("span covers %q, want %q in %q", line[start:end], name, line)
+	}
+}
+
+// TestWSLineSpans pins T19 items 2 and 3 end to end on the wire: the
+// placement frame's Also-here line carries per-name spans (hostile NPC
+// + player) at exact character offsets, an arrival and a departure
+// event line carry the mover's span, and every frame's `lines` stay
+// full plain text — a client that ignores `spans` renders identically.
+func TestWSLineSpans(t *testing.T) {
+	w := testWorld()
+	w.Chartypes = []content.Chartype{
+		{ID: "tramp", Name: "a road-tramp", Description: "d", HP: 10, Damage: 2, Room: "spur"},
+	}
+	// affordServer registers only alice's password — this fixture
+	// needs a second signed-in player, so wire the same shape here.
+	st := newStubStore()
+	st.accounts["alice"] = "secret"
+	st.accounts["bob"] = "secret"
+	state := testState()
+	addCharacter(state, "ch_alice", "alice", "spur")
+	addCharacter(state, "ch_bob", "bob", "spur")
+	eng := engine.New(state, w, event.New(), nil, 1)
+	go eng.Run()
+	t.Cleanup(func() { _ = eng.Shutdown(2 * time.Second) })
+	mux := http.NewServeMux()
+	mux.HandleFunc("/ws", New(st, eng).HandleWS)
+	ts := httptest.NewServer(mux)
+	t.Cleanup(ts.Close)
+
+	alice := dialWS(t, ts)
+	_, placeLines, _ := loginWS(t, alice, "alice", "secret")
+
+	// Placement block, text byte-exact (the span-ignoring view) …
+	ls, _ := placeLines["lines"].([]any)
+	want := []any{"The Spur", "You stand on open ground.", "", "Exits: south.",
+		"Also here: a road-tramp, bob."}
+	if !reflect.DeepEqual(ls, want) {
+		t.Fatalf("placement lines = %v, want %v", ls, want)
+	}
+	// … with spans aligned one entry per line: only the Also-here line
+	// (index 4) carries highlights — hostile at [11,23), player at
+	// [25,28); every other entry is null.
+	rawSpans, ok := placeLines["spans"].([]any)
+	if !ok {
+		t.Fatal("placement frame carries no spans field")
+	}
+	if len(rawSpans) != len(ls) {
+		t.Fatalf("spans length = %d, want %d (one slot per line)", len(rawSpans), len(ls))
+	}
+	for i, s := range rawSpans[:4] {
+		if s != nil {
+			t.Errorf("spans[%d] = %v, want null", i, s)
+		}
+	}
+	also, _ := rawSpans[4].([]any)
+	if len(also) != 2 {
+		t.Fatalf("Also-here spans = %v, want 2 entries", also)
+	}
+	line := ls[4].(string)
+	wantSpan(t, line, also[0].(map[string]any), 11, 23, "hostile", "a road-tramp")
+	wantSpan(t, line, also[1].(map[string]any), 25, 28, "player", "bob")
+
+	// bob connects in the same room: alice's session gets the arrival
+	// line with his span.
+	bob := dialWS(t, ts)
+	loginWS(t, bob, "bob", "secret")
+
+	ev := readFrame(t, alice)
+	wantKind(t, ev, "event")
+	if inner, _ := ev["event"].(map[string]any); inner["type"] != "session.connected" {
+		t.Fatalf("alice's event = %v, want session.connected", inner["type"])
+	}
+	arrLines, arrSpans := readLineSpans(t, alice)
+	if len(arrLines) != 1 || arrLines[0] != "bob appears." {
+		t.Fatalf("arrival lines = %v", arrLines)
+	}
+	if len(arrSpans) != 1 || len(arrSpans[0]) != 1 {
+		t.Fatalf("arrival spans = %v, want one span", arrSpans)
+	}
+	wantSpan(t, arrLines[0], arrSpans[0][0], 0, 3, "player", "bob")
+	// No state re-send follows: the fixture marks bob Online from the
+	// start (T13 fixture shape), so alice's chips never changed.
+
+	// bob heads south: alice hears the departure, span intact.
+	sendFrame(t, bob, map[string]any{"kind": "input", "line": "go south"})
+	ev = readFrame(t, alice)
+	wantKind(t, ev, "event")
+	if inner, _ := ev["event"].(map[string]any); inner["type"] != "room.left" {
+		t.Fatalf("alice's event = %v, want room.left", inner["type"])
+	}
+	depLines, depSpans := readLineSpans(t, alice)
+	if len(depLines) != 1 || depLines[0] != "bob leaves south." {
+		t.Fatalf("departure lines = %v", depLines)
+	}
+	if len(depSpans) != 1 || len(depSpans[0]) != 1 {
+		t.Fatalf("departure spans = %v, want one span", depSpans)
+	}
+	wantSpan(t, depLines[0], depSpans[0][0], 0, 3, "player", "bob")
+
+	// bob's own frames after the move (§6.2 order, first entry into
+	// the gate): room.left event → state → map → room.entered event →
+	// "You go south." → the §5.5 block. Neither plain line frame
+	// carries a spans field — omitempty keeps nameless frames plain.
+	for i := 0; i < 4; i++ {
+		readFrame(t, bob)
+	}
+	plainLines, plainSpans := readLineSpans(t, bob)
+	if len(plainLines) != 1 || plainLines[0] != "You go south." {
+		t.Fatalf("bob's movement lines = %v", plainLines)
+	}
+	if plainSpans != nil {
+		t.Errorf("nameless movement frame carries spans: %v", plainSpans)
+	}
+	bobBlock, bobBlockSpans := readLineSpans(t, bob)
+	joined := false
+	for _, l := range bobBlock {
+		if l == "The Gate" {
+			joined = true
+		}
+	}
+	if !joined {
+		t.Fatalf("bob's block = %v, want the Gate block", bobBlock)
+	}
+	if bobBlockSpans != nil {
+		t.Errorf("plain block frame carries spans: %v", bobBlockSpans)
 	}
 }

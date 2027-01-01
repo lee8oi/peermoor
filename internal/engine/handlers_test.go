@@ -47,8 +47,8 @@ func collect(sink *Sink) []Item {
 func TestDefaultHandlersCoverEverySliceVerb(t *testing.T) {
 	e := newTestEngine(1)
 	h := DefaultHandlers(e)
-	if len(h) != 41 {
-		t.Fatalf("DefaultHandlers has %d entries, want 41", len(h))
+	if len(h) != 43 {
+		t.Fatalf("DefaultHandlers has %d entries, want 43", len(h))
 	}
 	for _, v := range verbs.Default.Verbs() {
 		if h[v.Name] == nil {
@@ -56,8 +56,8 @@ func TestDefaultHandlersCoverEverySliceVerb(t *testing.T) {
 		}
 	}
 	// New installs the full map — the engine is born wired (§4.6).
-	if len(e.handlers) != 41 {
-		t.Errorf("New installed %d handlers, want 41", len(e.handlers))
+	if len(e.handlers) != 43 {
+		t.Errorf("New installed %d handlers, want 43", len(e.handlers))
 	}
 }
 
@@ -122,9 +122,11 @@ func TestParseAndResolveEngineSide(t *testing.T) {
 		{"bogus", verbs.RefusalUnknown},
 		{"go west", verbs.RefusalNoExit}, // resolve: no such announced exit
 		{"go", verbs.RefusalWord},
-		{"look now", verbs.RefusalNoItem}, // D4: word miss is the §3.6 refusal
-		{"say", verbs.RefusalNoText},
-		{"get xyzzy", verbs.RefusalNoItem}, // resolve: no such item in reach
+		{"look now", verbs.RefusalNoItem},    // D4: word miss is the §3.6 refusal
+		{"look at", verbs.RefusalLookAtWhat}, // C7: empty at-strip form (§5.6)
+		{"say", verbs.RefusalSayWhat},        // C7: empty say (§5.6)
+		{"get", verbs.RefusalGetWhat},        // C7: bare get (§5.6)
+		{"get xyzzy", verbs.RefusalNoItem},   // resolve: no such item in reach — NOT Get what?
 		{"attack nobody", verbs.RefusalNoTarget},
 		{"help bogus", verbs.RefusalUnknown},
 	}
@@ -145,6 +147,60 @@ func TestParseAndResolveEngineSide(t *testing.T) {
 	}
 	if e.pub.Published() != boot {
 		t.Error("refusal-only ticks must not commit/publish")
+	}
+}
+
+// C7 §5.6: the defensive bare-get / empty-say handler returns carry
+// the C7 wording. The parser refuses both forms before dispatch, so
+// only direct handler calls reach these branches.
+func TestC7BareGetAndEmptySayHandlerRefusals(t *testing.T) {
+	e := newTestEngine(3)
+	if out := e.handleGet("ch_aaa", verbs.Parsed{}); out.Refusal != verbs.RefusalGetWhat {
+		t.Errorf("bare handleGet = %+v, want %q", out, verbs.RefusalGetWhat)
+	}
+	if out := e.handleSay("ch_aaa", verbs.Parsed{}); out.Refusal != verbs.RefusalSayWhat {
+		t.Errorf("empty handleSay = %+v, want %q", out, verbs.RefusalSayWhat)
+	}
+}
+
+// TestC4C5EngineSide pins T07 end-to-end: C5 unique verb-name
+// prefixes resolve (`stat` → status), C4 unknown messages carry the
+// edit-distance-2 suggestion (or the base line), and `help <unknown>`
+// shares the identical suggestion logic.
+func TestC4C5EngineSide(t *testing.T) {
+	e := newTestEngine(77)
+	sink := NewSink(16)
+	e.Subscribe("ch_aaa", sink)
+	defer func() {
+		e.Unsubscribe(sink)
+		sink.Close()
+	}()
+
+	// C5: `stat` runs status (session lines, no event).
+	runLine(t, e, sink, "stat")
+	it := <-sink.C()
+	if it.Refusal != "" || it.Event != nil || len(it.Lines) == 0 {
+		t.Errorf("stat = %+v, want status lines", it)
+	}
+
+	// C4: unknown with suggestion / without, via the parse path.
+	refusals := []struct{ line, want string }{
+		{"norht", "You don't know how to do that. Did you mean 'north'? Try 'help'."},
+		{"inventroy", "You don't know how to do that. Did you mean 'inventory'? Try 'help'."},
+		{"xyzzy", "You don't know how to do that. Try 'help'."},
+		// help <unknown> — identical text.
+		{"help norht", "You don't know how to do that. Did you mean 'north'? Try 'help'."},
+		{"help xyzzy", "You don't know how to do that. Try 'help'."},
+	}
+	for _, tc := range refusals {
+		runLine(t, e, sink, tc.line)
+		got := <-sink.C()
+		if got.Refusal != tc.want {
+			t.Errorf("%q → refusal %q, want %q", tc.line, got.Refusal, tc.want)
+		}
+		if got.Event != nil || len(got.Lines) > 0 {
+			t.Errorf("%q → %+v, want refusal only", tc.line, got)
+		}
 	}
 }
 
@@ -199,6 +255,56 @@ func TestLookRendersRoomBlock(t *testing.T) {
 	}
 }
 
+// T13 §5.5: "Also here" lists online players only — a logged-out
+// persistent player leaves the listing (NPC records always stay, a
+// never-connected player never enters), while `look` at the logged-out
+// player still resolves (the filter pins the listing, nothing else).
+func TestAlsoHereDropsLoggedOutPlayer(t *testing.T) {
+	e := newTestEngine(119)
+	sink := NewSink(8)
+	e.Subscribe("ch_aaa", sink)
+	defer func() {
+		e.Unsubscribe(sink)
+		sink.Close()
+	}()
+
+	// A persistent player who never connected shares the room.
+	e.st.Characters["ch_off"] = &store.Character{
+		ID: "ch_off", Name: "olive", Room: "exchange",
+		HP: 10, MaxHP: 10, Level: 1,
+	}
+
+	alsoHere := func() string {
+		t.Helper()
+		runLine(t, e, sink, "look")
+		for _, l := range linesItem(t, collect(sink)) {
+			if strings.HasPrefix(l, "Also here:") {
+				return l
+			}
+		}
+		return ""
+	}
+
+	// Fixture players (testState) model logged-in sessions; the
+	// never-connected player is absent; NPCs always list.
+	if got, want := alsoHere(), "Also here: a road-tramp, the broker, victim."; got != want {
+		t.Fatalf("Also here = %q, want %q (olive never connected)", got, want)
+	}
+
+	// A disconnect drops the player from the listing; the persistent
+	// record itself stays.
+	e.Disconnect("ch_vic")
+	if got, want := alsoHere(), "Also here: a road-tramp, the broker."; got != want {
+		t.Errorf("after disconnect: Also here = %q, want %q (victim logged out)", got, want)
+	}
+
+	// The listing filter does not widen: `look olive` still resolves.
+	runLine(t, e, sink, "look olive")
+	if it := <-sink.C(); it.Refusal != "" || len(it.Lines) == 0 {
+		t.Errorf("look at logged-out player = %+v, want a description line, not a refusal", it)
+	}
+}
+
 func TestStatusInventoryWhoHelpLines(t *testing.T) {
 	e := newTestEngine(32)
 	boot := e.pub.Published() // New publishes the loaded state once
@@ -234,7 +340,7 @@ func TestStatusInventoryWhoHelpLines(t *testing.T) {
 		t.Errorf("help head = %+v, want the movement guild header", help)
 	}
 	joined := strings.Join(help.Lines, "\n")
-	if !strings.Contains(joined, "look (l) - look around the room") {
+	if !strings.Contains(joined, "look (l, examine) - look around the room") {
 		t.Errorf("help listing missing the look row:\n%s", joined)
 	}
 
@@ -1293,7 +1399,7 @@ func TestChannelResolveAndListOrder(t *testing.T) {
 // rejoining a locked channel gets the already refusal, not the lock.
 // Existing members keep speak and leave on a locked channel; an
 // unlocked channel joins normally. No verb/event count moves (the
-// 41/30 pins live in the registry and event tests).
+// 43/30 pins live in the registry and event tests).
 func TestChannelJoinLocked(t *testing.T) {
 	e := newTestEngine(67)
 	e.world.Channels = []content.Channel{
@@ -2413,6 +2519,89 @@ func TestAttackRefusedInSafeRoomBeforeAnyEvent(t *testing.T) {
 	}
 	if e.pub.Published() != boot {
 		t.Error("refused attack must not commit/publish")
+	}
+}
+
+// C8: a chart that never fights (hp absent-or-0, damage 0, not
+// aggressive) refuses `attack` with the named line — byte-exact — and
+// starts no combat: no event, no engagement, no journal entry. An
+// hp>0 chart still opens the fight; a player target (no chartype) is
+// unaffected, so the PvP path is unchanged.
+func TestAttackPeacefulChartRefused(t *testing.T) {
+	e := newTestEngine(371)
+	sink := NewSink(16)
+	e.Subscribe("ch_aaa", sink)
+	defer func() {
+		e.Unsubscribe(sink)
+		sink.Close()
+	}()
+
+	// The two never-fight charts, their instances, and the new hp>0
+	// grinding mob — all staged at the cross (the exchange is safe).
+	e.world.Chartypes = append(e.world.Chartypes,
+		content.Chartype{ID: "traceroute", Name: "a traceroute", Description: "d"},
+		content.Chartype{ID: "factor", Name: "the broker", Description: "d"},
+		content.Chartype{ID: "stray-ping", Name: "a stray ping", Description: "d", HP: 8, Damage: 2},
+	)
+	e.st.Characters["npc-traceroute"] = &store.Character{
+		ID: "npc-traceroute", Name: "a traceroute", Chartype: "traceroute",
+		Room: "cross", HP: 0, MaxHP: 0, Level: 1,
+	}
+	e.st.Characters["npc-stray"] = &store.Character{
+		ID: "npc-stray", Name: "a stray ping", Chartype: "stray-ping",
+		Room: "cross", HP: 8, MaxHP: 8, Level: 1,
+	}
+	e.st.Characters["npc-factor"].Room = "cross"
+	e.st.Characters["ch_aaa"].Room = "cross"
+
+	// Byte-exact refusal lines, alone in the item: no event, no
+	// lines, no engagement, nothing journaled.
+	for _, tc := range []struct{ line, want string }{
+		{"attack traceroute", "The traceroute doesn't fight."},
+		{"attack broker", "The broker doesn't fight."},
+	} {
+		runLine(t, e, sink, tc.line)
+		it := <-sink.C()
+		if it.Refusal != tc.want {
+			t.Errorf("%q → refusal %q, want byte-exact %q", tc.line, it.Refusal, tc.want)
+		}
+		if it.Event != nil || len(it.Lines) != 0 {
+			t.Errorf("%q → item %+v, want the refusal alone (no combat event)", tc.line, it)
+		}
+	}
+	if len(e.combat) != 0 {
+		t.Errorf("engagements = %d, want 0 (the refusal opens none)", len(e.combat))
+	}
+	if e.log.Len() != 0 || e.log.NextSeq() != 1 {
+		t.Errorf("log = %d events, next_seq = %d; the refusal emits nothing", e.log.Len(), e.log.NextSeq())
+	}
+
+	// An hp>0 chart is attackable as before.
+	runLine(t, e, sink, "attack stray")
+	ev := firstEvent(t, sink)
+	if ev.Type != event.TypeCombatStarted || ev.Subject.ID != "npc-stray" {
+		t.Fatalf("attack stray → event = %+v, want combat.started on the stray ping", ev)
+	}
+	if len(e.combat) != 1 {
+		t.Errorf("engagements = %d, want 1", len(e.combat))
+	}
+
+	// PvP unchanged: a player target (empty chartype) opens the
+	// fight on a fresh engine — the peaceful charts above never
+	// touch this path.
+	e2 := newTestEngine(372)
+	sink2 := NewSink(8)
+	e2.Subscribe("ch_aaa", sink2)
+	defer func() {
+		e2.Unsubscribe(sink2)
+		sink2.Close()
+	}()
+	e2.st.Characters["ch_aaa"].Room = "cross"
+	e2.st.Characters["ch_vic"].Room = "cross"
+	runLine(t, e2, sink2, "attack victim")
+	ev = firstEvent(t, sink2)
+	if ev.Type != event.TypeCombatStarted || ev.Subject.ID != "ch_vic" {
+		t.Fatalf("attack victim → event = %+v, want combat.started (PvP unchanged)", ev)
 	}
 }
 

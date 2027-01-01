@@ -67,6 +67,16 @@ type Server struct {
 	// on a request — so the option is built once by SetOrigins and
 	// only appended here. nil = no origin check configured.
 	originOpt ws.Option
+
+	// ipConns counts open /ws connections per remote IP (T17 item 3):
+	// at most maxConnsPerIP each; HandleWS acquires before the
+	// upgrade and releases when it returns — the connection's close.
+	ipConns ipConns
+
+	// now is the per-session input-limiter clock in unix nanos (T17
+	// item 4); nil → time.Now. A test seam so the rate window never
+	// sleeps.
+	now func() int64
 }
 
 // liveSession is a logged-in session registered for takeover.
@@ -380,9 +390,20 @@ func (s *Server) login(r *lineReader, w *writer) (account string, guest bool) {
 		if strings.EqualFold(name, "guest") {
 			return "", true
 		}
+		// A1 (T03): a refused sign-up always tells the player why —
+		// §4.9.6 validation refusals answer with the store's own
+		// words and re-prompt at name:, never a silent close and
+		// never "store unavailable".
+		if _, err := store.CanonicaliseAccount(name); err != nil {
+			if w.Line(err.Error()) != nil {
+				return "", false
+			}
+			continue
+		}
 
 		exists, err := s.Store.Exists(name)
 		if err != nil {
+			_ = w.Line("store unavailable") // real store failure (A1)
 			return "", false
 		}
 		if !exists {
@@ -393,6 +414,14 @@ func (s *Server) login(r *lineReader, w *writer) (account string, guest bool) {
 			pw1, err := r.ReadLine()
 			if err != nil {
 				return "", false
+			}
+			// A1 (T03): refuse a bad password before the confirm
+			// step — the player is told why and returns to name:.
+			if err := store.ValidatePassword(pw1); err != nil {
+				if w.Line(err.Error()) != nil {
+					return "", false
+				}
+				continue
 			}
 			if err := w.Prompt("confirm: "); err != nil {
 				return "", false
@@ -405,7 +434,10 @@ func (s *Server) login(r *lineReader, w *writer) (account string, guest bool) {
 				continue // mismatch restarts the prompt (§5.3)
 			}
 			if err := s.Store.Create(name, pw1); err != nil {
-				return "", false // §4.9.6: grammar/password refused (F8)
+				// Validated above: a Create refusal here is a real
+				// store failure (A1) — say so, never close silently.
+				_ = w.Line("store unavailable")
+				return "", false
 			}
 			return canonicalAccount(name), false
 		}
@@ -418,6 +450,7 @@ func (s *Server) login(r *lineReader, w *writer) (account string, guest bool) {
 		}
 		ok, err := s.Store.Authenticate(name, pw)
 		if err != nil {
+			_ = w.Line("store unavailable") // real store failure (A1)
 			return "", false
 		}
 		if ok {

@@ -9,7 +9,7 @@ import (
 // Aliases are part of the contract. The table is pure data: handlers
 // are wired engine-side (§4.6).
 var sliceTable = []Verb{
-	{Name: "look", Aliases: []string{"l"}, ArgShape: ArgWord, Guild: GuildMovement, Summary: "look around the room, or at a keyword or exit"},
+	{Name: "look", Aliases: []string{"l", "examine"}, ArgShape: ArgWord, Guild: GuildMovement, Summary: "look around the room, or at a keyword or exit"},
 	{Name: "go", Aliases: []string{"n", "s", "e", "w"}, ArgShape: ArgWord, Targets: []TargetKind{TargetExit}, Guild: GuildMovement, Summary: "walk through an exit"},
 	{Name: "say", ArgShape: ArgText, Guild: GuildTalk, Summary: "speak to the room"},
 	{Name: "emote", ArgShape: ArgText, Guild: GuildTalk, Summary: "perform an action"},
@@ -47,9 +47,11 @@ var sliceTable = []Verb{
 	{Name: "close", ArgShape: ArgWord, Guild: GuildMovement, Summary: "close a door in the room"},
 	{Name: "lock", ArgShape: ArgWord, Guild: GuildMovement, Summary: "lock a keyed door"},
 	{Name: "unlock", ArgShape: ArgWord, Guild: GuildMovement, Summary: "unlock a keyed door with its key"},
-	{Name: "pick", ArgShape: ArgWord, Guild: GuildMovement, Summary: "pick a lock — always refused"},
+	{Name: "pick", ArgShape: ArgWord, Guild: GuildMovement, Summary: "pick a lock — always refused", Hidden: true},
 	{Name: "abandon", ArgShape: ArgText, Guild: GuildSelf, Summary: "abandon an accepted commission"},
 	{Name: "inspect", ArgShape: ArgText, Guild: GuildItems, Summary: "examine an item — description and value"},
+	{Name: "talk", ArgShape: ArgText, Targets: []TargetKind{TargetCharacter}, Guild: GuildTalk, Summary: "talk to a character, or ask about a topic"},
+	{Name: "quests", Aliases: []string{"commissions"}, ArgShape: ArgNone, Guild: GuildSelf, Summary: "list accepted commissions and each one's next step"},
 }
 
 // Registry is a validated verb table with its lookup index. Names and
@@ -106,15 +108,34 @@ func mustNew(vs []Verb) *Registry {
 // shipped table is a startup error, not a last-wins map.
 var Default = mustNew(sliceTable)
 
-// Lookup resolves word against names then aliases, case-insensitively.
-// The returned verb carries copies of its slice fields, so callers
-// cannot corrupt the registry.
+// Lookup resolves word against names then aliases, case-insensitively
+// (exact match wins), then a unique verb-name prefix (C5 §3.2: a
+// prefix matching two or more verb names is not guessed and fails).
+// Aliases are never prefix-matched — only names. The returned verb
+// carries copies of its slice fields, so callers cannot corrupt the
+// registry.
 func (r *Registry) Lookup(word string) (Verb, bool) {
-	i, ok := r.index[strings.ToLower(word)]
-	if !ok {
+	lk := strings.ToLower(word)
+	if i, ok := r.index[lk]; ok {
+		return detach(r.verbs[i]), true
+	}
+	if lk == "" {
 		return Verb{}, false
 	}
-	return detach(r.verbs[i]), true
+	hit := -1
+	for i, v := range r.verbs {
+		if !strings.HasPrefix(strings.ToLower(v.Name), lk) {
+			continue
+		}
+		if hit >= 0 {
+			return Verb{}, false // ambiguous prefix — not guessed
+		}
+		hit = i
+	}
+	if hit < 0 {
+		return Verb{}, false
+	}
+	return detach(r.verbs[hit]), true
 }
 
 // Verbs returns a copy of the table in table order, with slice fields
@@ -125,6 +146,99 @@ func (r *Registry) Verbs() []Verb {
 		out[i] = detach(v)
 	}
 	return out
+}
+
+// suggestionDirections are the full direction words C4 considers as
+// suggestion candidates (the short n/s/e/w forms ride the table as
+// `go` aliases). Fixed order for deterministic tie-breaks.
+var suggestionDirections = []string{"north", "south", "east", "west"}
+
+// maxSuggestDist is the C4 edit-distance threshold (§5.6): only a
+// verb name, alias or direction within this distance is offered.
+const maxSuggestDist = 2
+
+// Suggest returns the closest known word — a verb name, alias or
+// direction — within edit distance 2 of word (case-insensitive), for
+// the C4 `Did you mean` line. Distance is Damerau-Levenshtein (OSA:
+// insert/delete/substitute + adjacent transposition), chosen over
+// plain Levenshtein so transpose typos like `norht` score 1 rather
+// than 2 (both still clear the ≤2 threshold for the pinned cases).
+// Candidates are scanned in table order (each verb's name then its
+// aliases), then the full directions; a strict improvement replaces
+// the best hit, so equal-distance ties keep the earliest candidate.
+// ok=false when nothing is within the threshold (`xyzzy`).
+func (r *Registry) Suggest(word string) (string, bool) {
+	low := strings.ToLower(word)
+	best := ""
+	bestDist := maxSuggestDist + 1
+	consider := func(cand string) {
+		d := osaDistance(low, strings.ToLower(cand))
+		if d < bestDist {
+			bestDist = d
+			best = cand
+		}
+	}
+	for _, v := range r.verbs {
+		consider(v.Name)
+		for _, a := range v.Aliases {
+			consider(a)
+		}
+	}
+	for _, d := range suggestionDirections {
+		consider(d)
+	}
+	if bestDist <= maxSuggestDist {
+		return best, true
+	}
+	return "", false
+}
+
+// UnknownRefusal builds the C4 unknown-command refusal for word: the
+// base line, or the base line with `Did you mean '<closest>'?`
+// inserted when Suggest finds a hit (§5.6 pinned strings). Shared by
+// the parse unknown path and `help <unknown>`.
+func (r *Registry) UnknownRefusal(word string) string {
+	if s, ok := r.Suggest(word); ok {
+		return fmt.Sprintf(RefusalUnknownSuggestFmt, s)
+	}
+	return RefusalUnknown
+}
+
+// osaDistance is the optimal-string-alignment (restricted
+// Damerau-Levenshtein) edit distance: insert, delete, substitute, or
+// swap of two adjacent characters. Input lengths are tiny (command
+// words), so the full matrix is fine.
+func osaDistance(a, b string) int {
+	la, lb := len(a), len(b)
+	if la == 0 {
+		return lb
+	}
+	if lb == 0 {
+		return la
+	}
+	// 1-based rows/cols so prev-prev is safe at the boundary.
+	prev2 := make([]int, lb+1)
+	prev := make([]int, lb+1)
+	cur := make([]int, lb+1)
+	for j := 0; j <= lb; j++ {
+		prev[j] = j
+	}
+	for i := 1; i <= la; i++ {
+		cur[0] = i
+		for j := 1; j <= lb; j++ {
+			cost := 1
+			if a[i-1] == b[j-1] {
+				cost = 0
+			}
+			cur[j] = min(prev[j]+1, min(cur[j-1]+1, prev[j-1]+cost))
+			if i > 1 && j > 1 && a[i-1] == b[j-2] && a[i-2] == b[j-1] {
+				cur[j] = min(cur[j], prev2[j-2]+1)
+			}
+		}
+		copy(prev2, prev)
+		copy(prev, cur)
+	}
+	return prev[lb]
 }
 
 func detach(v Verb) Verb {

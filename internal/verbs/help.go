@@ -34,9 +34,24 @@ func (r *Registry) Help(topic string) (string, bool) {
 	return v.Summary + "\n" + "usage: " + usageLine(v), true
 }
 
+// usageOverrides pins the C7 help usage strings that do not fall out
+// of ArgShape (§3.2): keyed by canonical verb name; an entry replaces
+// the generated line entirely (Help adds the "usage: " prefix). Two
+// spaces before e.g. in the buy line — byte-exact per design §3.2.
+// flee's entry names the exit its handler takes (firstExit,
+// handlers.go) without touching the behaviour.
+var usageOverrides = map[string]string{
+	"buy":  "buy <item>  e.g. buy brass tag",
+	"look": "look [thing or direction]",
+	"flee": "flee — the room's first announced exit (north, south, east, west order)",
+}
+
 // usageLine builds the one-line usage for a verb from its ArgShape
-// and Targets.
+// and Targets, unless the verb carries a pinned C7 override.
 func usageLine(v Verb) string {
+	if u, ok := usageOverrides[v.Name]; ok {
+		return u
+	}
 	switch v.ArgShape {
 	case ArgNone:
 		return v.Name
@@ -57,10 +72,15 @@ func usageLine(v Verb) string {
 
 // listVerbs renders the grouped listing: guild headers in GuildOrder
 // (unknown guilds after, alphabetically), verbs by name inside each
-// guild, aliases in parentheses.
+// guild, aliases in parentheses. Hidden verbs (Verb.Hidden) are
+// omitted — they still resolve, still parse and still refuse; only
+// the grouped listing drops them.
 func (r *Registry) listVerbs() string {
 	groups := map[string][]Verb{}
 	for _, v := range r.Verbs() {
+		if v.Hidden {
+			continue
+		}
 		groups[v.Guild] = append(groups[v.Guild], v)
 	}
 

@@ -73,8 +73,12 @@ func TestParseEmptyLineIsLook(t *testing.T) {
 
 func TestParseUnknownWord(t *testing.T) {
 	wantRefusal(t, "dance", nil, RefusalUnknown)
-	wantRefusal(t, "north", nil, RefusalUnknown) // full directions are not verbs
-	wantRefusal(t, "LOOKS", nil, RefusalUnknown)
+	// north is no longer unknown (C1/T01): bare directions resolve
+	// to `go` — covered in TestParseGoDirections /
+	// TestParseBareDirectionExchangeAccept.
+	// LOOKS is one edit from `look` (C4): the suggestion form, not
+	// the base line.
+	wantRefusal(t, "LOOKS", nil, "You don't know how to do that. Did you mean 'look'? Try 'help'.")
 }
 
 func TestParseArityRefusals(t *testing.T) {
@@ -86,14 +90,39 @@ func TestParseArityRefusals(t *testing.T) {
 		{"go", RefusalWord},                  // word missing
 		{"go north south", RefusalExtraWord}, // word extra
 		{"help look extra", RefusalExtraWord},
-		{"say", RefusalNoText}, // text empty
+		{"say", RefusalSayWhat}, // text empty (C7 §5.6)
 		{"emote   ", RefusalNoText},
-		{"get", RefusalNoItem},      // item empty
+		{"get", RefusalGetWhat},     // item empty (C7 §5.6)
 		{"attack", RefusalNoTarget}, // target empty
 	}
 	for _, tc := range cases {
 		wantRefusal(t, tc.line, sliceResolver(), tc.want)
 	}
+}
+
+// C7 (§5.6, locked 2026-12-31): the three refusal forms supersede the
+// generic wordings FOR THOSE FORMS ONLY — byte-exact wording pins.
+func TestC7RefusalWording(t *testing.T) {
+	if RefusalGetWhat != "Get what?" {
+		t.Errorf("RefusalGetWhat = %q, want %q", RefusalGetWhat, "Get what?")
+	}
+	if RefusalSayWhat != "Say what?" {
+		t.Errorf("RefusalSayWhat = %q, want %q", RefusalSayWhat, "Say what?")
+	}
+	if RefusalLookAtWhat != "Look at what?" {
+		t.Errorf("RefusalLookAtWhat = %q, want %q", RefusalLookAtWhat, "Look at what?")
+	}
+	// The three forms, through the parser.
+	wantRefusal(t, "get", nil, RefusalGetWhat)
+	wantRefusal(t, "say", nil, RefusalSayWhat)
+	wantRefusal(t, "look at", nil, RefusalLookAtWhat)
+	wantRefusal(t, "look at the", nil, RefusalLookAtWhat)
+	// Supersession is form-scoped: `get` with an argument that matches
+	// nothing keeps the generic item refusal, and every other text
+	// verb keeps the generic text refusal.
+	wantRefusal(t, "get xyzzy", sliceResolver(), RefusalNoItem)
+	wantRefusal(t, "emote", nil, RefusalNoText)
+	wantRefusal(t, "notice", nil, RefusalNoText)
 }
 
 func TestParseTextKeepsRestVerbatim(t *testing.T) {
@@ -157,7 +186,8 @@ func TestParseLeadingShorthands(t *testing.T) {
 }
 
 // A bare shorthand character, or whitespace only after it, is the
-// existing text refusal — no new wording (D1 §3.8).
+// existing text refusal — no new wording (D1 §3.8). C7's "Say what?"
+// (§5.6) covers the `say` word form only, not the `"` shorthand.
 func TestParseShorthandEmptyRemainder(t *testing.T) {
 	for _, line := range []string{`"`, `:`, `;`, `"   `, ":\t", "; \n", `"` + "\r\n"} {
 		wantRefusal(t, line, nil, RefusalNoText)
@@ -220,9 +250,10 @@ func TestParseD6bPassThroughs(t *testing.T) {
 }
 
 // D4 §3.11: look is a word verb with an OPTIONAL word — bare look
-// and `look <word>` parse (the handler resolves the word); extra
-// words stay the word-shape refusal. The parser does not
-// canonicalize look's word (no exit target): `look n` keeps "n".
+// and `look <word>` parse (the handler resolves the word). C3 T08
+// supersedes the one-word pin: multi-word input parses as the
+// phrase. The parser does not canonicalize look's word (no exit
+// target): `look n` keeps "n".
 func TestParseLookWordShape(t *testing.T) {
 	p, ref := mustParse(t, "look", nil)
 	if ref != nil || p.Verb.Name != "look" || p.Word != "" {
@@ -236,12 +267,51 @@ func TestParseLookWordShape(t *testing.T) {
 	if ref != nil || p.Word != "n" {
 		t.Errorf("Parse(look n) = %+v, refusal %v; want word n", p, ref)
 	}
-	wantRefusal(t, "look a b", nil, RefusalExtraWord)
+	p, ref = mustParse(t, "look a b", nil)
+	if ref != nil || p.Word != "a b" {
+		t.Errorf("Parse(look a b) = %+v, refusal %v; want the phrase (C3 supersedes one-word)", p, ref)
+	}
+}
+
+// C3 T08: the at/the strip and the examine alias. `look at <x>` /
+// `look at the <x>` drop the leading words before the handler
+// matches; `look at` / `look at the` refuse "Look at what?"
+// (§5.6 C7); `examine`/`l` inherit the strip through the alias row;
+// `look in <container>` keeps its D6b pass-through AHEAD of the
+// strip; other word verbs keep the one-word refusal.
+func TestParseLookAtStrip(t *testing.T) {
+	for _, tc := range []struct{ line, want string }{
+		{"look at broker", "broker"},
+		{"look at the broker", "broker"},
+		{"LOOK AT THE BROKER", "BROKER"},
+		{"look at the a cage hand", "a cage hand"},
+		{"examine at the broker", "broker"},
+		{"l at broker", "broker"},
+		{"look at north", "north"},
+		{"look atom", "atom"}, // word boundary: "atom" keeps its "at"
+	} {
+		p, ref := mustParse(t, tc.line, nil)
+		if ref != nil || p.Verb.Name != "look" || p.Word != tc.want {
+			t.Errorf("Parse(%q) = %+v, refusal %v; want look word %q", tc.line, p, ref, tc.want)
+		}
+	}
+	wantRefusal(t, "look at", nil, RefusalLookAtWhat)
+	wantRefusal(t, "look at the", nil, RefusalLookAtWhat)
+	wantRefusal(t, "look AT THE", nil, RefusalLookAtWhat)
+
+	// The in-form still wins ahead of the strip (D6b precedence).
+	p, ref := mustParse(t, "look in the chest", nil)
+	if ref != nil || p.Text != "in the chest" || p.Word != "" {
+		t.Errorf("look in the chest = %+v, refusal %v; want the D6b pass-through", p, ref)
+	}
+	// Non-look word verbs keep the one-word refusal.
+	wantRefusal(t, "profile bob extra", nil, RefusalExtraWord)
 }
 
 // D3 §3.10: describe and attr join away in the empty-remainder
 // carve-out; profile is a word verb with an optional word (§3.6).
-// The refusal stays for every other text verb.
+// The refusal stays for every other text verb (`say` carries its
+// C7 wording, §5.6).
 func TestParseD3EmptyRemainderAndProfile(t *testing.T) {
 	for _, line := range []string{"describe", "attr"} {
 		p, ref := mustParse(t, line, nil)
@@ -249,7 +319,7 @@ func TestParseD3EmptyRemainderAndProfile(t *testing.T) {
 			t.Errorf("Parse(%q) = %+v, refusal %v; want %s with empty text", line, p, ref, line)
 		}
 	}
-	wantRefusal(t, "say", nil, RefusalNoText)
+	wantRefusal(t, "say", nil, RefusalSayWhat)
 	wantRefusal(t, "emote   ", nil, RefusalNoText)
 	wantRefusal(t, "notice", nil, RefusalNoText)
 
@@ -266,7 +336,8 @@ func TestParseD3EmptyRemainderAndProfile(t *testing.T) {
 
 // Q3a §9.3: `buy` joins the empty-remainder carve-out — bare `buy`
 // parses with empty text (the handler lists broker stock); a phrase
-// arrives verbatim as Text. Every other text verb keeps the refusal.
+// arrives verbatim as Text. Every other text verb still refuses
+// (`say` with its C7 wording, §5.6).
 func TestParseBuyEmptyRemainder(t *testing.T) {
 	p, ref := mustParse(t, "buy", nil)
 	if ref != nil || p.Verb.Name != "buy" || p.Text != "" {
@@ -276,7 +347,7 @@ func TestParseBuyEmptyRemainder(t *testing.T) {
 	if ref != nil || p.Verb.Name != "buy" || p.Text != "brass token" {
 		t.Errorf("Parse(buy brass token) = %+v, refusal %v; want text %q", p, ref, "brass token")
 	}
-	wantRefusal(t, "say", nil, RefusalNoText)
+	wantRefusal(t, "say", nil, RefusalSayWhat)
 }
 
 // broker-inspect card §2 (task 090): `inspect` is an ordinary text
@@ -311,9 +382,10 @@ func TestParseAwayEmptyAndWordOptional(t *testing.T) {
 		t.Errorf("Parse(away back later) = %+v, refusal %v; want text %q", p, ref, "back later")
 	}
 
-	// The refusal rule is untouched for every other text verb.
+	// The generic refusal stays for every other text verb; `say`
+	// carries its C7 wording (§5.6).
 	wantRefusal(t, "notice", nil, RefusalNoText)
-	wantRefusal(t, "say", nil, RefusalNoText)
+	wantRefusal(t, "say", nil, RefusalSayWhat)
 	wantRefusal(t, "emote   ", nil, RefusalNoText)
 
 	// ignore / unignore: word optional, one word max.
@@ -341,6 +413,16 @@ func TestParseGoDirections(t *testing.T) {
 		"go w":     "west",
 		"e":        "east",
 		"w":        "west",
+		// C1 (T01): bare direction words move like n / go north.
+		"north": "north",
+		"NORTH": "north",
+		"south": "south",
+		"SOUTH": "south",
+		"east":  "east",
+		"EAST":  "east",
+		"west":  "west",
+		"WEST":  "west",
+		"noRtH": "north", // mixed case
 	}
 	for line, want := range cases {
 		p, ref := mustParse(t, line, res)
@@ -357,6 +439,32 @@ func TestParseGoDirections(t *testing.T) {
 	}
 }
 
+// TestParseBareDirectionExchangeAccept pins the T01 Accept block
+// shape: from The Exchange (announced exit: north only), the bare
+// direction forms all resolve to go/north, and `east` refuses
+// "You can't go that way." — never the unknown-command message.
+func TestParseBareDirectionExchangeAccept(t *testing.T) {
+	// The Exchange as content ships it: one announced exit, north.
+	exchange := fakeResolver{exits: map[string]string{"north": "gate"}}
+
+	// north / NORTH / n / go north / go n all move (parse: go+north).
+	for _, line := range []string{"north", "NORTH", "n", "go north", "go n"} {
+		p, ref := mustParse(t, line, exchange)
+		if ref != nil {
+			t.Errorf("Parse(%q): unexpected refusal %q", line, ref.Text)
+			continue
+		}
+		if p.Verb.Name != "go" || p.Word != "north" {
+			t.Errorf("Parse(%q) = verb %q word %q, want go/north", line, p.Verb.Name, p.Word)
+		}
+	}
+
+	// east (no such exit) answers the no-exit refusal, not unknown.
+	for _, line := range []string{"east", "EAST", "e", "go east"} {
+		wantRefusal(t, line, exchange, RefusalNoExit)
+	}
+}
+
 func TestParseGoAnnouncedExitsOnly(t *testing.T) {
 	res := sliceResolver()
 	// Withdrawn or missing: the resolver only exposes announced exits,
@@ -368,6 +476,9 @@ func TestParseGoAnnouncedExitsOnly(t *testing.T) {
 	wantRefusal(t, "w", res, RefusalNoExit) // alias direction, no exit
 	wantRefusal(t, "go north", nil, RefusalNoExit)
 	wantRefusal(t, "n foo", res, RefusalExtraWord) // alias + extra words
+	// C1 (T01): bare direction edges — no resolver, extra words.
+	wantRefusal(t, "north", nil, RefusalNoExit)
+	wantRefusal(t, "west foo", res, RefusalExtraWord)
 }
 
 func TestParseItemResolution(t *testing.T) {
@@ -398,7 +509,7 @@ func TestParseItemResolution(t *testing.T) {
 	wantRefusal(t, "get BRASS", res, RefusalNoItem)
 	wantRefusal(t, "take a bronze", res, RefusalNoItem)
 	wantRefusal(t, "get sword", res, RefusalNoItem)
-	wantRefusal(t, "get", res, RefusalNoItem)
+	wantRefusal(t, "get", res, RefusalGetWhat) // C7: bare get, not the item miss
 
 	// drop/sell keep carried-first (unit grain is handler-side).
 	p, ref := mustParse(t, "drop a brass", res)
@@ -555,6 +666,82 @@ func TestParseSameItemtypeCollapse(t *testing.T) {
 		},
 	}
 	wantRefusal(t, "get a", tie, "Which one: a wool jumper, a leather belt?")
+}
+
+// C2 (owner-notes T02, locked decision C2): one item-matching rule,
+// four shapes — case-insensitive prefix of the full name, of the name
+// without a leading a/an/the, of any word in the name, or of the slug
+// (ItemNameHit) — across get, drop, sell, use and the `all` forms.
+// The 2026-12-30 article-strip two-branch rule is shapes (a)+(b);
+// this extends it, never forks a second matcher. An article on the
+// arg side is optional too (`get a tag` ≡ `get tag`).
+func TestParseItemC2FourShape(t *testing.T) {
+	tag := ItemRef{ID: "i-tag", Name: "a brass tag", Itemtype: "brass-token"}
+	res := fakeResolver{
+		carried: []ItemRef{tag},
+		ground:  []ItemRef{tag},
+	}
+	forms := []struct{ form, shape string }{
+		{"brass tag", "(b) name minus leading article"},
+		{"tag", "(c) any word in the name"},
+		{"brass", "(b)/(c) prefix of name-minus-article / word"},
+		{"a brass tag", "(a) full name"},
+		{"brass-token", "(d) slug"},
+		{"a tag", "arg-side article optional"},
+		{"BRASS TAG", "case-insensitive"},
+	}
+	for _, f := range forms {
+		for _, verb := range []string{"get", "drop", "sell", "use"} {
+			line := verb + " " + f.form
+			p, ref := mustParse(t, line, res)
+			if ref != nil || p.Item == nil || p.Item.ID != "i-tag" {
+				t.Errorf("Parse(%q) [%s] = %+v, %v; want i-tag", line, f.shape, p.Item, ref)
+			}
+		}
+	}
+	// The `all` forms run the same rule with the qualifier intact.
+	for _, line := range []string{"get all tag", "sell all tag", "drop all brass-token"} {
+		p, ref := mustParse(t, line, res)
+		if ref != nil || !p.All || p.Item == nil || p.Item.ID != "i-tag" {
+			t.Errorf("Parse(%q) = %+v all=%v, %v; want i-tag with All",
+				line, p.Item, p.All, ref)
+		}
+	}
+
+	// Two different itemtypes matching → the existing Which one
+	// refusal, one representative each — four-way matching widens the
+	// hit set, never the refusal.
+	both := fakeResolver{
+		ground: []ItemRef{
+			{ID: "i-tag", Name: "a brass tag", Itemtype: "brass-token"},
+			{ID: "i-paper", Name: "a paper tag", Itemtype: "paper-tag"},
+		},
+	}
+	wantRefusal(t, "get tag", both, "Which one: a brass tag, a paper tag?")
+	wantRefusal(t, "get all tag", both, "Which one: a brass tag, a paper tag?")
+	// A narrower form still picks the unique hit.
+	p, ref := mustParse(t, "get brass", both)
+	if ref != nil || p.Item == nil || p.Item.ID != "i-tag" {
+		t.Errorf("get brass over two tags = %+v, %v; want the unique i-tag", p.Item, ref)
+	}
+
+	// Same-itemtype collapse survives four-way matching: two copies
+	// of one itemtype are one answer — first in pool order.
+	twin := fakeResolver{
+		ground: []ItemRef{
+			{ID: "i-1", Name: "a brass tag", Itemtype: "brass-token"},
+			{ID: "i-2", Name: "a brass tag", Itemtype: "brass-token"},
+		},
+	}
+	p, ref = mustParse(t, "get tag", twin)
+	if ref != nil || p.Item == nil || p.Item.ID != "i-1" {
+		t.Errorf("get tag over twins = %+v, %v; want the first copy i-1", p.Item, ref)
+	}
+	p, ref = mustParse(t, "get all tag", twin)
+	if ref != nil || !p.All || p.Item == nil || p.Item.ID != "i-1" {
+		t.Errorf("get all tag over twins = %+v all=%v, %v; want i-1 with All",
+			p.Item, p.All, ref)
+	}
 }
 
 func TestParseTargetResolution(t *testing.T) {
@@ -771,7 +958,7 @@ func TestParseSdescEmptyRemainder(t *testing.T) {
 	if ref != nil || p.Text != "tall clerk" {
 		t.Errorf("sdesc set = %+v, refusal %v; want verbatim text", p, ref)
 	}
-	wantRefusal(t, "say", nil, RefusalNoText)
+	wantRefusal(t, "say", nil, RefusalSayWhat)
 	wantRefusal(t, "notice", nil, RefusalNoText)
 }
 
@@ -858,5 +1045,299 @@ func TestParseNoMutation(t *testing.T) {
 	after := len(res.chars) + len(res.carried) + len(res.ground) + len(res.exits)
 	if before != after {
 		t.Errorf("resolver state changed: %d -> %d", before, after)
+	}
+}
+
+// --- C5 verb-prefix abbreviations + C4 unknown suggestions (T07) -------------
+
+// TestC5UniqueVerbNamePrefix pins the C5 rule: a unique prefix of a
+// verb NAME resolves as that verb; an exact name or alias wins first;
+// a prefix matching two or more verb names is not guessed.
+func TestC5UniqueVerbNamePrefix(t *testing.T) {
+	okCases := []struct{ line, wantVerb string }{
+		{"stat", "status"},
+		{"STAT", "status"},
+		{"sta", "status"},
+		{"st", "status"},
+		{"invent", "inventory"},
+		{"INVENTORY", "inventory"},
+		{"invento", "inventory"},
+		{"tim", "time"},
+		{"fle", "flee"},
+		{"quit", "quit"}, // full name still exact (ArgNone — bare resolves)
+	}
+	for _, tc := range okCases {
+		p, ref := mustParse(t, tc.line, nil)
+		if ref != nil {
+			t.Errorf("Parse(%q): unexpected refusal %q", tc.line, ref.Text)
+			continue
+		}
+		if p.Verb.Name != tc.wantVerb {
+			t.Errorf("Parse(%q) verb = %q, want %q", tc.line, p.Verb.Name, tc.wantVerb)
+		}
+	}
+
+	// Exact alias wins over any prefix reading (exact-wins rule).
+	// Checked via Lookup so ArgShape arity never masks the resolution.
+	exact := map[string]string{
+		"inv":  "inventory", // alias, also a prefix of inventory/inspect
+		"i":    "inventory", // alias, also a prefix of inventory/inspect
+		"a":    "attack",    // alias, also a prefix of attack/abandon
+		"l":    "look",      // alias, also a prefix of look/lock
+		"n":    "go",        // direction alias of go
+		"take": "get",       // alias of get
+		"hp":   "status",    // alias of status
+	}
+	for in, want := range exact {
+		v, ok := Default.Lookup(in)
+		if !ok {
+			t.Errorf("Lookup(%q): not found", in)
+			continue
+		}
+		if v.Name != want {
+			t.Errorf("Lookup(%q) = %q, want %q (exact wins)", in, v.Name, want)
+		}
+	}
+
+	// Two-or-more verb-name prefixes are not guessed: fall to the
+	// unknown path (message per the edit-distance rule below).
+	// Real collisions: in=inventory+inspect, lo=look+lock,
+	// at=attack+attr, c=channel+close, d=drop+describe, …
+	ambigCases := []string{"in", "lo", "at", "un", "d", "c", "b", "p"}
+	for _, line := range ambigCases {
+		p, ref := mustParse(t, line, nil)
+		if ref == nil {
+			t.Errorf("Parse(%q): resolved %q, want unknown (ambiguous prefix)", line, p.Verb.Name)
+			continue
+		}
+		if !strings.Contains(ref.Text, "don't know") {
+			t.Errorf("Parse(%q) refusal = %q, want the unknown message", line, ref.Text)
+		}
+	}
+}
+
+// TestC4UnknownSuggestion pins the C4 message shapes: suggestion
+// only when a verb, alias or direction is within edit distance 2
+// (Damerau-Levenshtein / OSA); otherwise the base line. Covers every
+// Accept line of task 112 plus the threshold edges.
+func TestC4UnknownSuggestion(t *testing.T) {
+	const (
+		base    = "You don't know how to do that. Try 'help'."
+		withNS  = "You don't know how to do that. Did you mean 'north'? Try 'help'."
+		withInv = "You don't know how to do that. Did you mean 'inventory'? Try 'help'."
+	)
+	cases := []struct {
+		line, want string
+	}{
+		// Accept lines: distance-2 (or closer) hits.
+		{"norht", withNS},      // transposition → north (Damerau 1)
+		{"inventroy", withInv}, // transposition → inventory (Damerau 1)
+		{"LOOKS", "You don't know how to do that. Did you mean 'look'? Try 'help'."},
+		// Accept lines: no suggestion.
+		{"xyzzy", base},
+		{"dance", base},
+		{"bogus", base},
+		// Threshold edges: distance 2 hits.
+		{"inventr", withInv}, // insert o,y → inventory at distance 2
+		{"nort", "You don't know how to do that. Did you mean 'north'? Try 'help'."},   // delete h = 1
+		{"norhtx", "You don't know how to do that. Did you mean 'north'? Try 'help'."}, // transpose + delete = 2
+		// Threshold edges: distance 3 misses.
+		{"qqqq", base}, // best is quit at distance 3
+		{"abcd", base}, // best is the alias `a` at distance 3
+		// Two-verb prefix `in` (inventory+inspect): no C5 guess;
+		// falls to unknown with suggestion per the edit-distance
+		// rule (`n` is go's alias, distance 1).
+		{"in", "You don't know how to do that. Did you mean 'n'? Try 'help'."},
+	}
+	for _, tc := range cases {
+		wantRefusal(t, tc.line, nil, tc.want)
+	}
+}
+
+// TestC4HelpUnknownSuggestsIdentically: `help <unknown>` uses the
+// same suggestion logic as the parse unknown path. Parse accepts the
+// line (help takes a word); the refusal is the handler's — so this
+// pins Help's failure plus UnknownRefusal's formatting, which is
+// exactly what handleHelp returns, cross-checked against the bare
+// unknown word's parse refusal.
+func TestC4HelpUnknownSuggestsIdentically(t *testing.T) {
+	cases := []struct {
+		topic, want string
+	}{
+		{"norht", "You don't know how to do that. Did you mean 'north'? Try 'help'."},
+		{"inventroy", "You don't know how to do that. Did you mean 'inventory'? Try 'help'."},
+		{"xyzzy", "You don't know how to do that. Try 'help'."},
+	}
+	for _, tc := range cases {
+		// Parse keeps the topic as the help word (no parse refusal).
+		p, ref := mustParse(t, "help "+tc.topic, nil)
+		if ref != nil {
+			t.Errorf("Parse(help %q): unexpected refusal %q", tc.topic, ref.Text)
+			continue
+		}
+		if p.Verb.Name != "help" || p.Word != tc.topic {
+			t.Errorf("Parse(help %q) = %+v", tc.topic, p)
+			continue
+		}
+		// Help fails on the unknown topic; the refusal text is the
+		// shared C4 formatter — identical to the parse path's.
+		if _, ok := Default.Help(tc.topic); ok {
+			t.Errorf("Help(%q): ok, want unknown topic", tc.topic)
+		}
+		if got := Default.UnknownRefusal(tc.topic); got != tc.want {
+			t.Errorf("UnknownRefusal(%q) = %q, want %q", tc.topic, got, tc.want)
+		}
+		// Identical to what Parse produces for the bare unknown word.
+		wantRefusal(t, tc.topic, nil, tc.want)
+	}
+	// C5 also serves help: a unique verb-name prefix resolves the
+	// topic (help invent → inventory's summary, not a refusal).
+	p, ref := mustParse(t, "help invent", nil)
+	if ref != nil {
+		t.Fatalf("help invent: unexpected refusal %q", ref.Text)
+	}
+	if p.Verb.Name != "help" || p.Word != "invent" {
+		t.Fatalf("help invent = %+v", p)
+	}
+	if out, ok := Default.Help(p.Word); !ok || !strings.HasPrefix(out, "list what you carry") {
+		t.Errorf("Help(invent) = %q, %v; want inventory summary", out, ok)
+	}
+}
+
+// C10 three-way character match (T09, folded from T08): pass 1 of
+// resolveTarget grows the §3.3 article-strip rule with the any-word
+// branch and comma ignoring — the same charNameHit rule the engine's
+// look / whisper / page / mail-send sites use (one rule, all sites).
+// Sdesc pass 2, self/me and every listed form stay untouched; two
+// matches keep `Which one: …?`.
+func TestParseTargetC10ThreeWay(t *testing.T) {
+	res := fakeResolver{
+		chars: []CharacterRef{
+			{ID: "c-1", Name: "a cage hand"},
+			{ID: "c-2", Name: "the boss"},
+			{ID: "c-3", Name: "boss jones"},
+			{ID: "c-4", Name: "victim"},
+			{ID: "c-5", Name: "victim two"},
+			{ID: "c-6", Name: "clara", Sdesc: "Tall Clerk"},
+		},
+	}
+
+	// Any-word hits unreachable via the two-branch name prefixes:
+	// "hand" is not a prefix of "a cage hand" or of "cage hand";
+	// "jones" is not a prefix of "boss jones". CI + the article
+	// forms ride the same helper (unchanged from the article pin).
+	for line, wantID := range map[string]string{
+		"attack hand":          "c-1",
+		"attack HAND":          "c-1",
+		"attack hand,":         "c-1", // commas ignored (C10)
+		"attack jones":         "c-3",
+		"attack cage":          "c-1", // article-normalized, as before
+		"attack the cage hand": "c-1",
+	} {
+		p, ref := mustParse(t, line, res)
+		if ref != nil {
+			t.Errorf("Parse(%q): unexpected refusal %q", line, ref.Text)
+			continue
+		}
+		if p.Target == nil || p.Target.Self || p.Target.Character.ID != wantID {
+			t.Errorf("Parse(%q) target = %+v, want %s", line, p.Target, wantID)
+		}
+	}
+
+	// Two matches keep `Which one: …?`, listing the listed forms in
+	// resolver order (the existing forms, unchanged).
+	wantRefusal(t, "attack victim", res, "Which one: victim, victim two?")
+	wantRefusal(t, "attack boss", res, "Which one: the boss, boss jones?")
+
+	// A non-hit refuses as before; pass 2 (sdesc) is untouched.
+	wantRefusal(t, "attack aisle", res, RefusalNoTarget)
+	p, ref := mustParse(t, "attack tall", res)
+	if ref != nil {
+		t.Fatalf("attack tall: unexpected refusal %q", ref.Text)
+	}
+	if p.Target == nil || p.Target.Character.ID != "c-6" {
+		t.Errorf("attack tall = %+v, want c-6 (sdesc pass unchanged)", p.Target)
+	}
+}
+
+// C6 (T09): `ask <npc> about <topic>` routes into `talk`'s handler —
+// not a third verb (two rows → 43). Only the shaped form routes;
+// bare or malformed `ask` stays on the unknown-command path, and the
+// talk / quests rows parse with their own arities.
+func TestParseAskRoutesToTalk(t *testing.T) {
+	res := fakeResolver{chars: []CharacterRef{{ID: "c-1", Name: "a traceroute"}}}
+
+	// The shaped form: verb talk, the whole remainder as text — the
+	// handler re-cuts with the same SplitAskAbout rule.
+	for line, wantText := range map[string]string{
+		"ask traceroute about commission": "traceroute about commission",
+		"ask A TRACEROUTE ABOUT JOB":      "A TRACEROUTE ABOUT JOB",
+		"ask cage hand about commission":  "cage hand about commission",
+	} {
+		p, ref := mustParse(t, line, res)
+		if ref != nil {
+			t.Errorf("Parse(%q): unexpected refusal %q", line, ref.Text)
+			continue
+		}
+		if p.Verb.Name != "talk" || p.Text != wantText {
+			t.Errorf("Parse(%q) = verb %q text %q, want talk %q",
+				line, p.Verb.Name, p.Text, wantText)
+		}
+	}
+
+	// Malformed shapes never route: the C4 unknown refusal for `ask`.
+	unknown := Default.UnknownRefusal("ask")
+	for _, line := range []string{
+		"ask",
+		"ask traceroute",
+		"ask about commission", // empty npc phrase
+		"ask traceroute about", // empty topic
+	} {
+		wantRefusal(t, line, res, unknown)
+	}
+
+	// talk's own arity: bare refuses (text shape), the target phrase
+	// rides Text; quests takes none and the alias resolves.
+	wantRefusal(t, "talk", res, RefusalNoText)
+	p, ref := mustParse(t, "talk traceroute", res)
+	if ref != nil || p.Verb.Name != "talk" || p.Text != "traceroute" {
+		t.Errorf("talk traceroute = %+v, %v", p, ref)
+	}
+	p, ref = mustParse(t, "quests", nil)
+	if ref != nil || p.Verb.Name != "quests" || p.Text != "" || p.Word != "" {
+		t.Errorf("quests = %+v, %v", p, ref)
+	}
+	wantRefusal(t, "quests now", nil, RefusalNoArg)
+	p, ref = mustParse(t, "commissions", nil)
+	if ref != nil || p.Verb.Name != "quests" {
+		t.Errorf("commissions = %+v, %v, want the quests row", p, ref)
+	}
+}
+
+// SplitAskAbout's shape rule (C6 T09) — the parser validates with it
+// and the engine handler re-cuts with it, so the table pins both
+// sides' reading of one rule.
+func TestSplitAskAboutShapes(t *testing.T) {
+	cases := []struct {
+		in    string
+		npc   string
+		topic string
+		ok    bool
+	}{
+		{"traceroute about commission", "traceroute", "commission", true},
+		{"A B about C D", "A B", "C D", true},
+		{"traceroute ABOUT job", "traceroute", "job", true},
+		{"  traceroute   about   job  ", "traceroute", "job", true},
+		{"traceroute", "", "", false},
+		{"about commission", "", "", false},           // empty npc phrase
+		{"traceroute about", "", "", false},           // empty topic
+		{"tracerouteabout commission", "", "", false}, // no word boundary
+	}
+	for _, tc := range cases {
+		npc, topic, ok := SplitAskAbout(tc.in)
+		if ok != tc.ok || npc != tc.npc || topic != tc.topic {
+			t.Errorf("SplitAskAbout(%q) = (%q, %q, %v), want (%q, %q, %v)",
+				tc.in, npc, topic, ok, tc.npc, tc.topic, tc.ok)
+		}
 	}
 }

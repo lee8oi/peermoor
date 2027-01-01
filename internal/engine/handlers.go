@@ -132,6 +132,14 @@ const (
 	// targetable, §9.3).
 	refusalNoCommissions = "You have no commissions to abandon."
 	refusalNoCommission  = "You have no commission by that name."
+	// C6 §5.6 `talk`/`quests` lines (wording pinned there; T09):
+	// the nothing-to-say answer templates the target's display name
+	// minus its leading article (the §5.6 gap — the broker pin
+	// reproduces byte-exact: "the broker" → "The broker has nothing
+	// to say."); the empty `quests` list follows the no-mail /
+	// no-channels empty-list precedent (a line, not a refusal).
+	nothingToSayFmt   = "The %s has nothing to say."
+	noCommissionsLine = "You have no commissions."
 	// D13 §4.9.1 dead-state action gate (wording pinned there):
 	// every verb except `look` while `dead`. Static — no timer math.
 	refusalDead = "You are dead. You will respawn at the Exchange."
@@ -185,6 +193,8 @@ func DefaultHandlers(e *Engine) map[string]HandlerFunc {
 		"time":      e.handleTime,
 		"abandon":   e.handleAbandon,
 		"inspect":   e.handleInspect,
+		"talk":      e.handleTalk,
+		"quests":    e.handleQuests,
 	}
 }
 
@@ -216,8 +226,9 @@ func (e *Engine) handleLook(charID string, p verbs.Parsed) Outcome {
 	if p.Text != "" {
 		return e.lookIn(c, p.Text)
 	}
-	// D4 §3.11: `look <word>` resolves a direction among announced
-	// exits, else a room extra keyword — session-only lines, no
+	// D4 §3.11 / C3 T08: `look <phrase>` resolves a direction among
+	// announced exits, else a room extra keyword, else the room's
+	// glass line, a character, or an item — session-only lines, no
 	// block re-render. Bare `look` (and the empty line, §3.3) is
 	// the unchanged §5.5 block.
 	if p.Word != "" {
@@ -275,12 +286,21 @@ func lookDir(word string) (string, bool) {
 	return "", false
 }
 
-// lookWord resolves `look <word>` (§3.11): (1) a direction among the
-// room's announced exits — its `text` verbatim, else the derived
-// "The way <dir> leads to <Room name>."; a non-announced direction
-// refuses You can't go that way. (2) a room `extra` keyword,
-// case-insensitive, its text verbatim. (3) else You see no such
-// thing. Session-only Lines: no event, no room block.
+// lookWord resolves `look <phrase>` (§3.11 D4 + C3 T08): (1) a
+// direction among the room's announced exits — its `text` verbatim,
+// else the derived "The way <dir> leads to <Room name>."; a
+// non-announced direction refuses You can't go that way. (2) a room
+// `extra` keyword, case-insensitive, its text verbatim. (3) `look
+// glass` in an exchange-kind room prints the room's glass line — the
+// §4.14.4 looking-glass read-back (no content room authors an
+// `extra` for it; an empty board yields no lines). (4) a character
+// in the room by the C10 three-way match — its description line.
+// (5) an item in reach (pack first, then ground) by the C2 four-way
+// match — the itemtype description alone, no `inspect` trade lines.
+// Else You see no such thing. Precedence direction → room-extra →
+// glass line → character → item (gap-list 13, simplest-option; only
+// direction-first is pinned). Session-only Lines: no event, no room
+// block.
 func (e *Engine) lookWord(c *store.Character, word string) Outcome {
 	var rm *content.Room
 	if e.world != nil {
@@ -315,7 +335,120 @@ func (e *Engine) lookWord(c *store.Character, word string) Outcome {
 			return Outcome{Lines: []string{v}}
 		}
 	}
+	// C3 T08: the room's glass line — the looking glass exists only
+	// in an exchange-kind room; anywhere else `glass` falls through
+	// to characters/items and refuses (no scenery invented).
+	if strings.EqualFold(word, "glass") && e.exchangeRoom(c.Room) {
+		return Outcome{Lines: glassLines(BuildSnapshot(e.st, e.world))}
+	}
+	if out, ok := e.lookCharacter(c, word); ok {
+		return out
+	}
+	if it, ref := e.resolveReachableCollapse(c.ID, c.Room, word); ref != "" || it != nil {
+		if ref != "" {
+			return Outcome{Refusal: ref}
+		}
+		if ity := e.itemtypeOf(it.Itemtype); ity != nil && ity.Description != "" {
+			return Outcome{Lines: []string{ity.Description}}
+		}
+		return Outcome{Refusal: verbs.RefusalNoItem}
+	}
 	return Outcome{Refusal: verbs.RefusalNoItem}
+}
+
+// lookCharacter resolves a C3 look phrase against the room's other
+// characters under the C10 three-way rule (T08): a case-insensitive
+// prefix of the full name, of the name minus a leading a/an/the, or
+// of any word in the name — characters have no slug; commas in the
+// phrase are ignored. The actor, the dead and other rooms are out of
+// scope (the §5.5 listing set). Zero hits → not found (the caller
+// falls through to items); one hit → its description line; several →
+// `Which one: …?` naming each match's listed form (sdesc when set,
+// else display name) in listed-form CI order — st.Characters is a
+// map, so the sort keeps the refusal deterministic.
+func (e *Engine) lookCharacter(c *store.Character, phrase string) (Outcome, bool) {
+	type hit struct {
+		ch     *store.Character
+		listed string
+	}
+	var hits []hit
+	for id, ch := range e.st.Characters {
+		if id == c.ID || ch.Dead || ch.Room != c.Room {
+			continue
+		}
+		if charNameHit(phrase, ch.Name) {
+			listed := ch.Sdesc
+			if listed == "" {
+				listed = ch.Name
+			}
+			hits = append(hits, hit{ch: ch, listed: listed})
+		}
+	}
+	switch len(hits) {
+	case 0:
+		return Outcome{}, false
+	case 1:
+		return Outcome{Lines: []string{e.lookDesc(hits[0].ch)}}, true
+	default:
+		sort.Slice(hits, func(i, j int) bool {
+			li, lj := strings.ToLower(hits[i].listed), strings.ToLower(hits[j].listed)
+			if li != lj {
+				return li < lj
+			}
+			return hits[i].listed < hits[j].listed
+		})
+		names := make([]string, len(hits))
+		for i, h := range hits {
+			names[i] = h.listed
+		}
+		return Outcome{Refusal: fmt.Sprintf(verbs.RefusalAmbiguousFmt, strings.Join(names, ", "))}, true
+	}
+}
+
+// charNameHit is the C10 three-way character name match (T08): arg
+// (lowercased, commas removed — "commas ignored") hits when it is a
+// case-insensitive prefix of (a) the full display name, (b) the name
+// without a leading a/an/the, or (c) any whitespace-separated word of
+// the name. Shapes (a)+(b) are exactly the §3.3 article-strip
+// namePrefixHit; (c) tries the raw and article-stripped arg alongside
+// — ItemNameHit's word branch with the slug branch dropped (C10:
+// characters have no slug). Only ever widens; the ambiguity list
+// keeps the listed (article-carrying) forms. An arg that is empty
+// after the comma strip matches nothing (never everything).
+func charNameHit(arg, name string) bool {
+	low := strings.ToLower(strings.ReplaceAll(arg, ",", ""))
+	if low == "" {
+		return false
+	}
+	if namePrefixHit(low, name) {
+		return true
+	}
+	nlow := strings.ToLower(stripArticle(low))
+	for _, w := range strings.Fields(name) {
+		lw := strings.ToLower(w)
+		if strings.HasPrefix(lw, low) || strings.HasPrefix(lw, nlow) {
+			return true
+		}
+	}
+	return false
+}
+
+// lookDesc is a matched character's C3 look line: the NPC's chartype
+// description (content-validated non-empty), else the character's own
+// D3 one-line description when set, else the D12 sdesc when set,
+// else the display name — no description is pinned for a bare player,
+// so the listed form shows rather than nothing (T08 judgment).
+func (e *Engine) lookDesc(ch *store.Character) string {
+	if ct := e.chartypeOf(ch); ct != nil && ct.Description != "" {
+		return ct.Description
+	}
+	if ch.Description != "" {
+		return ch.Description
+	}
+	if ch.Sdesc != "" {
+		return ch.Sdesc
+	}
+	return ch.Name
 }
 
 // roomByID is the content room lookup for the tick goroutine.
@@ -359,9 +492,10 @@ func (e *Engine) roomBlockLines(charID, room string, afterEvent bool) []string {
 // 5 notices in posting order — the tail of the append-ordered list,
 // oldest first, so the newest is the last line — one line each:
 // `On the looking glass: "<text>" — <author display name>.` The
-// author resolves through the snapshot's character record; a missing
-// record (a disconnected guest, an unknown id) renders `unknown`. An
-// empty board yields no lines at all.
+// author resolves from the notice's stored display name (set at post
+// time, T13 — a disconnected guest keeps theirs); older notices fall
+// back to the snapshot's character record by id, and a record that is
+// gone renders `someone`. An empty board yields no lines at all.
 func glassLines(snap *Snapshot) []string {
 	if snap == nil || len(snap.Notices) == 0 {
 		return nil
@@ -372,8 +506,10 @@ func glassLines(snap *Snapshot) []string {
 	}
 	lines := make([]string, 0, len(notices))
 	for _, n := range notices {
-		author := "unknown"
-		if c, ok := snap.Characters[n.Author]; ok {
+		author := "someone"
+		if n.AuthorName != "" {
+			author = n.AuthorName
+		} else if c, ok := snap.Characters[n.Author]; ok {
 			author = c.Name
 		}
 		lines = append(lines, fmt.Sprintf(`On the looking glass: "%s" — %s.`, n.Text, author))
@@ -452,11 +588,12 @@ func (e *Engine) handleWho(charID string, p verbs.Parsed) Outcome {
 
 // handleHelp lists the registry's verbs grouped by Guild, or one
 // verb's summary and usage line (§3.6 format). An unknown topic is
-// the §3.6 unknown-word refusal.
+// the C4 §5.6 refusal — the same suggestion logic as the parse
+// unknown path (`help <unknown>` suggests identically).
 func (e *Engine) handleHelp(charID string, p verbs.Parsed) Outcome {
 	text, ok := e.reg.Help(p.Word)
 	if !ok {
-		return Outcome{Refusal: verbs.RefusalUnknown}
+		return Outcome{Refusal: e.reg.UnknownRefusal(p.Word)}
 	}
 	return Outcome{Lines: strings.Split(text, "\n")}
 }
@@ -757,6 +894,12 @@ func (e *Engine) handleSay(charID string, p verbs.Parsed) Outcome {
 	if c == nil {
 		return out
 	}
+	if p.Text == "" {
+		// C7 §5.6: empty `say` answers Say what? (defensive — the
+		// parser refuses bare `say` before dispatch; the `"`
+		// shorthand's empty remainder keeps the generic refusal).
+		return Outcome{Refusal: verbs.RefusalSayWhat}
+	}
 	return Outcome{Events: []event.Event{{
 		Type:  event.TypeChatSpoken,
 		Actor: refOf(c),
@@ -765,10 +908,11 @@ func (e *Engine) handleSay(charID string, p verbs.Parsed) Outcome {
 	}}}
 }
 
-// handleWhisper (D8): ArgShape text — first word is a room-character
-// name prefix (including a match on the actor's own display name for
-// the self refusal); the remainder after one separating space is the
-// text verbatim. Emits chat.whispered with subject = target,
+// handleWhisper (D8): ArgShape text — first word is a C10 three-way
+// room-character match (T09: full name / name-minus-article / any
+// word, commas ignored — including a match on the actor's own display
+// name for the self refusal); the remainder after one separating space
+// is the text verbatim. Emits chat.whispered with subject = target,
 // audience room.
 func (e *Engine) handleWhisper(charID string, p verbs.Parsed) Outcome {
 	c, out := e.requireActor(charID)
@@ -779,21 +923,22 @@ func (e *Engine) handleWhisper(charID string, p verbs.Parsed) Outcome {
 	if !ok || text == "" {
 		return Outcome{Refusal: verbs.RefusalNoText}
 	}
-	low := strings.ToLower(word)
 
 	// Match pool: the actor (for the self refusal) plus living room
-	// characters other than the actor — same prefix rule as ArgTarget.
+	// characters other than the actor — same rule as ArgTarget: the
+	// C10 three-way character match (T09: article-strip + any word,
+	// commas ignored).
 	type cand struct {
 		id, name string
 		self     bool
 	}
 	var matches []cand
-	if namePrefixHit(low, c.Name) {
+	if charNameHit(word, c.Name) {
 		matches = append(matches, cand{id: c.ID, name: c.Name, self: true})
 	}
 	res := &worldResolver{e: e, charID: c.ID, room: c.Room}
 	for _, ch := range res.Characters() {
-		if namePrefixHit(low, ch.Name) {
+		if charNameHit(word, ch.Name) {
 			matches = append(matches, cand{id: ch.ID, name: ch.Name})
 		}
 	}
@@ -822,12 +967,12 @@ func (e *Engine) handleWhisper(charID string, p verbs.Parsed) Outcome {
 }
 
 // handlePage (D9a): ArgShape text, world-wide. First word is a
-// case-insensitive prefix over every character display name (§3.3
-// article-strip: raw or article-normalized, including the actor, for
-// the self refusal): unique → directed form with the
-// remainder after one space as text; zero matches → reply form, the
-// whole line is text to last_paged; multi → ambiguous (no reply
-// fall-through). Success sets last_paged (Dirty), emits page.sent
+// C10 three-way character match (T09: full name / name-minus-article /
+// any word, commas ignored — §3.3 article-strip grown by C10),
+// including the actor, for the self refusal): unique → directed form
+// with the remainder after one space as text; zero matches → reply
+// form, the whole line is text to last_paged; multi → ambiguous (no
+// reply fall-through). Success sets last_paged (Dirty), emits page.sent
 // (audience subject), and returns the session-only actor line.
 func (e *Engine) handlePage(charID string, p verbs.Parsed) Outcome {
 	c, out := e.requireActor(charID)
@@ -838,7 +983,6 @@ func (e *Engine) handlePage(charID string, p verbs.Parsed) Outcome {
 		return Outcome{Refusal: verbs.RefusalNoText}
 	}
 	word, rest, hasSpace := strings.Cut(p.Text, " ")
-	low := strings.ToLower(word)
 
 	type cand struct {
 		id, name string
@@ -846,7 +990,7 @@ func (e *Engine) handlePage(charID string, p verbs.Parsed) Outcome {
 	}
 	var matches []cand
 	for id, ch := range e.st.Characters {
-		if namePrefixHit(low, ch.Name) {
+		if charNameHit(word, ch.Name) {
 			matches = append(matches, cand{id: id, name: ch.Name, self: id == c.ID})
 		}
 	}
@@ -1390,11 +1534,10 @@ func (e *Engine) mailSend(c *store.Character, rest string) Outcome {
 		return Outcome{Refusal: refusalMailUsage}
 	}
 
-	low := strings.ToLower(name)
 	type cand struct{ id, name string }
 	var matches []cand
 	for id, ch := range e.st.Characters {
-		if namePrefixHit(low, ch.Name) {
+		if charNameHit(name, ch.Name) {
 			matches = append(matches, cand{id: id, name: ch.Name})
 		}
 	}
@@ -1488,7 +1631,10 @@ func (e *Engine) handleNotice(charID string, p verbs.Parsed) Outcome {
 		ID:     newNoticeID(),
 		At:     time.Now().UTC(),
 		Author: charID,
-		Text:   p.Text,
+		// T13: capture the display name at post time — a guest's
+		// record dies with their session, the read-back must not.
+		AuthorName: c.Name,
+		Text:       p.Text,
 	})
 	return Outcome{Events: []event.Event{{
 		Type:  event.TypeNoticePosted,
@@ -1603,7 +1749,10 @@ func (e *Engine) handleGet(charID string, p verbs.Parsed) Outcome {
 		return e.getAll(c, p.Item)
 	}
 	if p.Item == nil {
-		return Outcome{Refusal: verbs.RefusalNoItem}
+		// C7 §5.6: bare `get` answers Get what? (defensive — the
+		// parser refuses the empty form before dispatch); a present
+		// but unmatched argument never reaches this branch.
+		return Outcome{Refusal: verbs.RefusalGetWhat}
 	}
 	it := e.itemByID(p.Item.ID)
 	if it == nil {
@@ -2076,9 +2225,11 @@ func (e *Engine) handleUse(charID string, p verbs.Parsed) Outcome {
 // --- combat -----------------------------------------------------------------
 
 // handleAttack refuses in a safe room before anything is emitted
-// (§3.2), then opens the engagement (§4.9.2 strikes from there). A
-// target already fighting or a dead starter yields startCombat's nil:
-// no event, no refusal (nothing happened).
+// (§3.2), then — C8 — refuses a target whose chart never fights
+// (the named "doesn't fight" line, no event), then opens the
+// engagement (§4.9.2 strikes from there). A target already fighting
+// or a dead starter yields startCombat's nil: no event, no refusal
+// (nothing happened).
 func (e *Engine) handleAttack(charID string, p verbs.Parsed) Outcome {
 	c, out := e.requireActor(charID)
 	if c == nil {
@@ -2089,6 +2240,20 @@ func (e *Engine) handleAttack(charID string, p verbs.Parsed) Outcome {
 	}
 	if p.Target == nil || p.Target.Self {
 		return Outcome{Refusal: verbs.RefusalNoTarget}
+	}
+	// C8: the target's chart never fights — hp absent-or-0 AND
+	// damage 0 AND aggressive false — so the strike refuses before
+	// startCombat: no combat.started, no engagement. A player
+	// instances no chartype (chartypeOf nil), so the PvP path is
+	// untouched. Display: the chart name minus its leading
+	// a/an/the (stripArticle), prefixed with "The " — the prefix
+	// carries the sentence capital ("a traceroute" → "The
+	// traceroute", "the broker" → "The broker").
+	if target, ok := e.st.Characters[p.Target.Character.ID]; ok {
+		if tc := e.chartypeOf(target); tc != nil &&
+			tc.HP == 0 && tc.Damage == 0 && !tc.Aggressive {
+			return Outcome{Refusal: "The " + stripArticle(tc.Name) + " doesn't fight."}
+		}
 	}
 	return Outcome{Events: e.startCombat(charID, p.Target.Character.ID)}
 }
@@ -2368,7 +2533,7 @@ func (e *Engine) buyFromBroker(charID, slug string) Outcome {
 // State only beyond the quest re-check: no composed events, no
 // lines. The `buy` verb's grammar, listing, quantity head and
 // purchase events wrap this entry point (handleBuy); it stays
-// absent from DefaultHandlers itself (verbs 41 — `buy` is the entry).
+// absent from DefaultHandlers itself (verbs 43 — `buy` is the entry).
 func (e *Engine) buyFromBrokerN(charID, slug string, n int) (Outcome, []event.Ref) {
 	c, out := e.requireActor(charID)
 	if c == nil {
@@ -2420,8 +2585,10 @@ func (e *Engine) buyFromBrokerN(charID, slug string, n int) (Outcome, []event.Re
 // text shape, empty remainder = the buy-side listing (session-only
 // Lines, no event — the §3.3 carve-out reaches `buy` at the parser).
 // A phrase resolves against the broker's offered itemtypes (value >
-// 0) by unique case-insensitive prefix of display name or itemtype
-// slug, content order — stock only, never reach: instances are not
+// 0) by the C2 four-shape match (verbs.ItemNameHit: CI prefix of the
+// full name, of the name minus a leading article, of any word in the
+// name, or of the itemtype slug), unique, content order — stock only,
+// never reach: instances are not
 // consulted and stock is infinite. Ambiguous names the matches; no
 // match (including a not-offered ware) is the §5.6 refusal.
 //
@@ -2478,8 +2645,7 @@ func (e *Engine) handleBuy(charID string, p verbs.Parsed) Outcome {
 			if offerPrice(it) <= 0 {
 				continue // value ≤ 0: not offered
 			}
-			if strings.HasPrefix(strings.ToLower(it.Name), low) ||
-				strings.HasPrefix(strings.ToLower(it.ID), low) {
+			if verbs.ItemNameHit(low, it.Name, it.ID) {
 				matches = append(matches, it)
 			}
 		}
@@ -2567,14 +2733,15 @@ func buyQuantityHead(text string) (n int, rest string, ok bool) {
 // GATE 1 dispositioned 2026-12-30 — the 41st verb under the no-freeze
 // rule): Guild items, text shape, resolution entirely handler-side in
 // three pools — carried instances, then the room's ground
-// (resolveReachable carries the §3.6 item-phrase rule: CI prefix on
-// display name or itemtype slug), then the broker's offered itemtypes
+// (resolveReachable → reachPool), then the broker's offered itemtypes
 // while the broker is in the room (handleBuy's stock rule exactly:
-// offerPrice > 0, CI prefix on name or slug, content order). An
+// offerPrice > 0, content order) — every pool tested by the C2
+// four-shape match (verbs.ItemNameHit). An
 // instance always beats stock — same itemtype facts either way — and
 // the first pool that matches decides; several matches inside one
 // pool refuse naming them (§3.3), zero matches everywhere is §3.3's
-// not-found refusal. Output is session-only Lines — no event, no
+// not-found refusal. Output
+// is session-only Lines — no event, no
 // dirty, no block re-render: the itemtype description verbatim, then
 // (on an offered ware, value > 0) the two §5.7 trade lines at
 // single-item grain. Deliberately NO broker-absent gate: the trade
@@ -2619,8 +2786,7 @@ func (e *Engine) handleInspect(charID string, p verbs.Parsed) Outcome {
 			if offerPrice(it) <= 0 {
 				continue // value ≤ 0: not offered
 			}
-			if strings.HasPrefix(strings.ToLower(it.Name), low) ||
-				strings.HasPrefix(strings.ToLower(it.ID), low) {
+			if verbs.ItemNameHit(low, it.Name, it.ID) {
 				matches = append(matches, it)
 			}
 		}
@@ -3042,9 +3208,11 @@ func (e *Engine) toggleDoor(charID string, p verbs.Parsed, open bool) Outcome {
 	}}}
 }
 
-// reachPool does §3.3's item match over one pool: case-insensitive
-// prefix against display name or itemtype slug; a unique match wins,
-// several refuse naming them (amb non-empty), none → (nil, ""). With
+// reachPool does §3.3's item match over one pool, tested by the C2
+// four-shape rule (verbs.ItemNameHit: CI prefix of the full name, of
+// the name minus a leading article, of any word in the name, or of
+// the itemtype slug); a unique match wins, several refuse naming them
+// (amb non-empty), none → (nil, ""). With
 // collapse (the §3.3 same-itemtype rule, live-test 2026-12-30),
 // several matches sharing ONE itemtype are one answer for a one-item
 // command — the first in pool order — and distinct itemtypes name
@@ -3058,8 +3226,7 @@ func (e *Engine) reachPool(match func(*store.Item) bool, word string, collapse b
 		if !match(cand) {
 			continue
 		}
-		if strings.HasPrefix(strings.ToLower(e.itemName(cand.Itemtype)), low) ||
-			strings.HasPrefix(strings.ToLower(cand.Itemtype), low) {
+		if verbs.ItemNameHit(low, e.itemName(cand.Itemtype), cand.Itemtype) {
 			matches = append(matches, cand)
 		}
 	}

@@ -1,7 +1,7 @@
 // Command peermoor is the Peermoor entry point. Two subcommands:
 // validate <dir> — the builder check of design master-design.md §7.6;
 // and serve — the slice server: content + state load, engine, both
-// listeners, SIGTERM drain (§4.5).
+// listeners, SIGTERM/SIGINT drain (§4.5).
 package main
 
 import (
@@ -24,7 +24,20 @@ import (
 )
 
 const usage = "usage: peermoor validate <dir>\n" +
-	"       peermoor serve [-data dir] [-content dir] [-http addr] [-text addr]\n"
+	"       peermoor serve [-data dir] [-content dir] [-http addr] [-text addr] [-origin origin]...\n"
+
+// originFlags collects the repeatable -origin values (T17): each
+// entry is a full origin string (scheme://host[:port]) handed to
+// AllowOrigins as-is — the module matches it exactly (after its own
+// normalization), no wildcard parsing here.
+type originFlags []string
+
+func (o *originFlags) String() string { return strings.Join(*o, ",") }
+
+func (o *originFlags) Set(v string) error {
+	*o = append(*o, v)
+	return nil
+}
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -68,7 +81,8 @@ func validate(dir string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// serve parses the serve flags and runs the server until SIGTERM.
+// serve parses the serve flags and runs the server until SIGTERM or
+// SIGINT — both take the identical drain path (§4.5).
 func serve(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("peermoor serve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -77,6 +91,9 @@ func serve(args []string, stdout, stderr io.Writer) int {
 	contentDir := fs.String("content", "content", "content directory (§7.1)")
 	httpAddr := fs.String("http", "127.0.0.1:8080", "HTTP/WebSocket listen address (§6.1)")
 	textAddr := fs.String("text", "127.0.0.1:4000", "plain-text listen address (§5.1)")
+	var origins originFlags
+	fs.Var(&origins, "origin",
+		"extra allowed WebSocket origin, repeatable — adds to the loopback origins (T17)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -84,16 +101,18 @@ func serve(args []string, stdout, stderr io.Writer) int {
 		return usageError(stderr)
 	}
 	stop := make(chan os.Signal, 1)
-	signal.Notify(stop, syscall.SIGTERM)
+	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT)
 	defer signal.Stop(stop)
-	return serveRun(*contentDir, *dataDir, *httpAddr, *textAddr, stdout, stderr, stop)
+	return serveRun(*contentDir, *dataDir, *httpAddr, *textAddr, origins, stdout, stderr, stop)
 }
 
 // serveRun is the serve body with an injectable stop signal (the
 // test seam): load content and state, start the engine and both
 // listeners, wait for stop, then drain — stop accepting →
-// engine.Shutdown(hard) → exit (§4.5).
-func serveRun(contentDir, dataDir, httpAddr, textAddr string, stdout, stderr io.Writer, stop <-chan os.Signal) int {
+// engine.Shutdown(hard) → exit (§4.5). extraOrigins are the
+// repeatable -origin values: they are UNIONED with the loopback
+// origins (T17) — the flag only adds, loopback stays either way.
+func serveRun(contentDir, dataDir, httpAddr, textAddr string, extraOrigins []string, stdout, stderr io.Writer, stop <-chan os.Signal) int {
 	world, err := content.Load(contentDir)
 	if err != nil {
 		printErr(stderr, err.Error())
@@ -136,11 +155,17 @@ func serveRun(contentDir, dataDir, httpAddr, textAddr string, stdout, stderr io.
 	fmt.Fprintf(stdout, "text listening on %s\n", textLn.Addr())
 
 	// /ws origin checking (owner 2026-12-27): allow only the
-	// loopback origins the served page runs from. The production
-	// origin joins with the VPS task.
-	srv.SetOrigins(transport.LocalOrigins(httpLn.Addr().String())...)
+	// loopback origins the served page runs from, PLUS every
+	// -origin value (T17 — union; the flag adds, never replaces).
+	// The production origin joins with the VPS task. Each value
+	// travels as-is: the module matches origins exactly (after its
+	// normalization) and panics at this setup call on a malformed
+	// one — never on a request.
+	allowed := transport.LocalOrigins(httpLn.Addr().String())
+	allowed = append(allowed, extraOrigins...)
+	srv.SetOrigins(allowed...)
 
-	httpSrv := &http.Server{Handler: srv.Handler()}
+	httpSrv := newHTTPServer(srv.Handler())
 	go func() { _ = httpSrv.Serve(httpLn) }()
 	go func() { _ = srv.Serve(textLn) }()
 
@@ -155,6 +180,13 @@ func serveRun(contentDir, dataDir, httpAddr, textAddr string, stdout, stderr io.
 		return 1
 	}
 	return 0
+}
+
+// newHTTPServer builds the serve HTTP server: the transport handler
+// behind a 10 s read-header timeout, so a stalled client cannot pin a
+// connection open before the request line and headers arrive.
+func newHTTPServer(h http.Handler) *http.Server {
+	return &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second}
 }
 
 // printErr writes a (possibly multi-line) error one line per line.

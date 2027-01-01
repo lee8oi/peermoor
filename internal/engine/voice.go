@@ -1,13 +1,16 @@
 package engine
 
 import (
+	"fmt"
 	"slices"
+	"sort"
 	"strings"
 	"unicode"
 
 	"github.com/lee8oi/peermoor/internal/content"
 	"github.com/lee8oi/peermoor/internal/event"
 	"github.com/lee8oi/peermoor/internal/store"
+	"github.com/lee8oi/peermoor/internal/verbs"
 )
 
 // voicePhase runs the D5 §4.15.3 NPC voice between the respawns and
@@ -160,4 +163,109 @@ func hasWholeWord(text, word string) bool {
 		}
 	}
 	return false
+}
+
+// handleTalk wires `talk` and the parse-routed `ask <npc> about
+// <topic>` form (C6 §3.2/§5.6, T09): resolve the target phrase
+// against the room's other living characters under the C10 three-way
+// rule (charNameHit — the same rule as resolveTarget and the
+// handler-side twins), then run the D5 dialogue path synchronously —
+// the same reply event and commission accept a matching `say` draws
+// (voicePhase above), in the same order: npcSpeech first, then the
+// quest fire. Bare `talk` takes the chartype's first dialogue entry
+// (C6 gap: which entry a multi-entry chart answers is unspecified —
+// simplest is list order; the shipped charts carry one); `ask` matches
+// the topic by the D5 keyword rule, and an unmatched topic answers
+// the nothing-to-say line (voice.go has no unknown-topic handling —
+// T09 NOTES simplest). A dialogue-less target (no chartype, no
+// dialogue entries) and an NPC that never speaks while engaged
+// (voiceReady — the D5 silence rule) answer the same pinned line,
+// templated with the display name minus its leading article (the §5.6
+// gap — the broker pin reproduces byte-exact). Session refusals emit
+// no event; the reply rides chat.spoken and the existing quest
+// events — events stay 30.
+func (e *Engine) handleTalk(charID string, p verbs.Parsed) Outcome {
+	c, out := e.requireActor(charID)
+	if c == nil {
+		return out
+	}
+	if p.Text == "" {
+		return Outcome{Refusal: verbs.RefusalNoText} // defensive: the parser refuses bare
+	}
+	phrase, topic, hasTopic := verbs.SplitAskAbout(p.Text)
+	if !hasTopic {
+		phrase = p.Text
+	}
+
+	// Resolve the target: the room's other living characters under
+	// charNameHit. Ambiguity lists each match's listed form (sdesc
+	// when set, else display name) in listed-form CI order —
+	// st.Characters is a map, so the sort keeps the refusal
+	// deterministic (the lookCharacter pattern).
+	type hit struct {
+		ch     *store.Character
+		listed string
+	}
+	var hits []hit
+	for id, ch := range e.st.Characters {
+		if id == c.ID || ch.Dead || ch.Room != c.Room {
+			continue
+		}
+		if charNameHit(phrase, ch.Name) {
+			listed := ch.Sdesc
+			if listed == "" {
+				listed = ch.Name
+			}
+			hits = append(hits, hit{ch: ch, listed: listed})
+		}
+	}
+	switch len(hits) {
+	case 0:
+		return Outcome{Refusal: verbs.RefusalNoTarget}
+	case 1:
+		// unique target — continue below
+	default:
+		sort.Slice(hits, func(i, j int) bool {
+			li, lj := strings.ToLower(hits[i].listed), strings.ToLower(hits[j].listed)
+			if li != lj {
+				return li < lj
+			}
+			return hits[i].listed < hits[j].listed
+		})
+		names := make([]string, len(hits))
+		for i, h := range hits {
+			names[i] = h.listed
+		}
+		return Outcome{Refusal: fmt.Sprintf(verbs.RefusalAmbiguousFmt, strings.Join(names, ", "))}
+	}
+	npc := hits[0].ch
+
+	nothing := func() Outcome {
+		return Outcome{Refusal: fmt.Sprintf(nothingToSayFmt, stripArticle(npc.Name))}
+	}
+	// The D5 silence rule: a dead or engaged NPC never speaks.
+	if !e.voiceReady(npc, npc.ID) {
+		return nothing()
+	}
+	chart := e.chartypeOf(npc)
+	if chart == nil || len(chart.Dialogue) == 0 {
+		return nothing()
+	}
+	var entry *content.DialogueEntry
+	if hasTopic {
+		entry = matchDialogue(chart.Dialogue, topic)
+	} else {
+		entry = &chart.Dialogue[0]
+	}
+	if entry == nil {
+		return nothing()
+	}
+	// The reply and the commission accept, exactly as voicePhase
+	// emits them for a matching say — npcSpeech first, then the quest
+	// fire. The player's own chat.spoken is the only piece `talk`
+	// does not reproduce.
+	evs := []event.Event{npcSpeech(npc, entry.Response)}
+	qevs, qdirty := e.questFireDialogue(c, chart.ID)
+	evs = append(evs, qevs...)
+	return Outcome{Events: evs, Dirty: qdirty}
 }

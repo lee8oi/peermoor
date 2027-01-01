@@ -75,13 +75,17 @@ func testState() *store.State {
 		Items:      []store.Item{},
 		Notices:    []store.Notice{},
 	}
+	// T13: the fixture's player records model logged-in sessions
+	// (Online rides the snapshot copy); NPC records never set it.
 	st.Characters["ch_aaa"] = &store.Character{
 		ID: "ch_aaa", Name: "alice", Room: "exchange",
 		HP: 25, MaxHP: 30, Level: 2, XP: 25, Marks: 7,
+		Online: true,
 	}
 	st.Characters["ch_vic"] = &store.Character{
 		ID: "ch_vic", Name: "victim", Room: "exchange",
 		HP: 5, MaxHP: 30, Level: 1,
+		Online: true,
 	}
 	st.Characters["npc-factor"] = &store.Character{
 		ID: "npc-factor", Name: "the broker", Chartype: "factor", Room: "exchange",
@@ -161,11 +165,52 @@ func TestBuildSnapshotNilInputs(t *testing.T) {
 		t.Fatal("nil inputs: want a usable empty snapshot")
 	}
 	if snap.Characters == nil || snap.Items == nil || snap.Notices == nil ||
-		snap.Rooms == nil || snap.Bindings == nil {
+		snap.Rooms == nil || snap.Bindings == nil || snap.DialogueChartypes == nil ||
+		snap.ChartypeKinds == nil {
 		t.Error("empty snapshot must have non-nil containers")
 	}
 	if snap.Tick != 0 || snap.NextSeq != 0 || len(snap.Characters) != 0 {
 		t.Errorf("empty snapshot = %+v", snap)
+	}
+}
+
+// TestBuildSnapshotDialogueChartypes pins T10b: the snapshot records
+// which chartype IDs carry dialogue, and the record copies — later
+// content mutations never move a published snapshot.
+func TestBuildSnapshotDialogueChartypes(t *testing.T) {
+	world := testWorld()
+	world.Chartypes = append(world.Chartypes,
+		content.Chartype{
+			ID: "quest-giver", Name: "a quest-giver", Description: "d",
+			Room:     "gate",
+			Dialogue: []content.DialogueEntry{{Keywords: []string{"hi"}, Response: "hello"}},
+		},
+	)
+	snap := BuildSnapshot(testState(), world)
+
+	if !snap.DialogueChartypes["quest-giver"] {
+		t.Error("chartype with dialogue missing from DialogueChartypes")
+	}
+	// The shipped road-tramp carries no Dialogue: absent, not false-
+	// flagged into the set.
+	if snap.DialogueChartypes["road-tramp"] {
+		t.Error("dialogue-less chartype must not be in DialogueChartypes")
+	}
+
+	// Mutate the source afterwards: the snapshot must not move.
+	world.Chartypes[1].Dialogue = nil
+	world.Chartypes = append(world.Chartypes,
+		content.Chartype{
+			ID: "late-giver", Name: "late", Description: "d",
+			Room:     "gate",
+			Dialogue: []content.DialogueEntry{{Keywords: []string{"hi"}, Response: "yo"}},
+		},
+	)
+	if !snap.DialogueChartypes["quest-giver"] {
+		t.Error("snapshot moved after a source Dialogue mutation (copy)")
+	}
+	if snap.DialogueChartypes["late-giver"] {
+		t.Error("snapshot saw a later-added dialogue chartype")
 	}
 }
 
@@ -350,4 +395,90 @@ func TestPublishConcurrentReaders(t *testing.T) {
 	}
 	close(stop)
 	wg.Wait()
+}
+
+// TestSnapshotCharKindExactC9 pins T19 item 1: the snapshot's
+// CharKind is C9's own hostile rule — chart damage > 0 OR aggressive
+// — not the T10 MaxHP>0 proxy. The warden chart (hp > 0, no damage,
+// not aggressive) is the re-baseline case: the proxy called it
+// hostile, C9 calls it npc. Room occupants (renderView.Characters)
+// carry the same kind on their Character record.
+func TestSnapshotCharKindExactC9(t *testing.T) {
+	world := testWorld()
+	world.Chartypes = []content.Chartype{
+		{ID: "brute", Name: "a brute", Description: "d", HP: 10, Damage: 3, Room: "gate"},
+		{ID: "guard", Name: "a guard", Description: "d", HP: 12, Aggressive: true, Room: "gate"},
+		{ID: "warden", Name: "a warden", Description: "d", HP: 8, Room: "gate"},
+		{ID: "clerk", Name: "a clerk", Description: "d", HP: 0, Room: "gate"},
+	}
+	st := testState()
+	st.Characters = map[string]*store.Character{
+		"ch_brute":  {ID: "ch_brute", Name: "brute", Chartype: "brute", Room: "gate", MaxHP: 10},
+		"ch_guard":  {ID: "ch_guard", Name: "guard", Chartype: "guard", Room: "gate", MaxHP: 12},
+		"ch_warden": {ID: "ch_warden", Name: "warden", Chartype: "warden", Room: "gate", MaxHP: 8},
+		"ch_clerk":  {ID: "ch_clerk", Name: "clerk", Chartype: "clerk", Room: "gate"},
+		"ch_player": {ID: "ch_player", Name: "player", Room: "gate", HP: 30, MaxHP: 30, Online: true},
+	}
+	snap := BuildSnapshot(st, world)
+
+	// The chartype map itself: hostile iff damage > 0 or aggressive.
+	for id, want := range map[string]string{
+		"brute":  render.KindHostile, // damage > 0
+		"guard":  render.KindHostile, // aggressive only (damage 0)
+		"warden": render.KindNPC,     // hp > 0 but neither: C9 npc (proxy said hostile)
+		"clerk":  render.KindNPC,     // hp 0
+	} {
+		if got := snap.ChartypeKinds[id]; got != want {
+			t.Errorf("ChartypeKinds[%q] = %q, want %q", id, got, want)
+		}
+	}
+
+	// Character records classify through it; player = empty chartype;
+	// unknown ids and unknown chartypes fall back to npc.
+	for id, want := range map[string]string{
+		"ch_brute":    render.KindHostile,
+		"ch_guard":    render.KindHostile,
+		"ch_warden":   render.KindNPC,
+		"ch_clerk":    render.KindNPC,
+		"ch_player":   render.KindPlayer,
+		"ch_missing":  render.KindNPC,
+		"ch_badchart": render.KindNPC, // chartype absent from content
+	} {
+		if got := snap.CharKind(id); got != want {
+			t.Errorf("CharKind(%q) = %q, want %q", id, got, want)
+		}
+	}
+	// Nil snapshot stays classifiable (transport fallback path).
+	if got := (*Snapshot)(nil).CharKind("ch_player"); got != render.KindNPC {
+		t.Errorf("nil snapshot CharKind = %q, want npc", got)
+	}
+
+	// Room occupants carry the kind on their render record (item 1):
+	// the gate lists the four NPCs and the online player, kinds intact.
+	occ := RenderView(snap).Characters("gate")
+	if len(occ) != 5 {
+		t.Fatalf("gate occupants = %d, want 5", len(occ))
+	}
+	kinds := map[string]string{}
+	for _, c := range occ {
+		kinds[c.Name] = c.Kind
+	}
+	for name, want := range map[string]string{
+		"brute":  render.KindHostile,
+		"guard":  render.KindHostile,
+		"warden": render.KindNPC,
+		"clerk":  render.KindNPC,
+		"player": render.KindPlayer,
+	} {
+		if got := kinds[name]; got != want {
+			t.Errorf("occupant %q kind = %q, want %q", name, got, want)
+		}
+	}
+
+	// A record whose chartype is not in the content world: npc.
+	st.Characters["ch_badchart"] = &store.Character{ID: "ch_badchart", Name: "ghost", Chartype: "gone", Room: "gate"}
+	snap = BuildSnapshot(st, world)
+	if got := snap.CharKind("ch_badchart"); got != render.KindNPC {
+		t.Errorf("unknown chartype CharKind = %q, want npc", got)
+	}
 }

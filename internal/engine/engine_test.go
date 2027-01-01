@@ -11,6 +11,7 @@ import (
 
 	"github.com/lee8oi/peermoor/internal/event"
 	"github.com/lee8oi/peermoor/internal/store"
+	"github.com/lee8oi/peermoor/internal/verbs"
 )
 
 // newTestEngine builds an engine over the shared fixtures with no
@@ -150,7 +151,7 @@ func TestRefusalConsumesNoSeqAndNoCommit(t *testing.T) {
 	}
 
 	it := <-sink.C()
-	if it.Event != nil || it.Refusal != "You don't know how to do that." {
+	if it.Event != nil || it.Refusal != verbs.RefusalUnknown {
 		t.Fatalf("item = %+v, want the §3.6 refusal", it)
 	}
 	if got := e.log.NextSeq(); got != 1 {

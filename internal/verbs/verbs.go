@@ -55,4 +55,5 @@ type Verb struct {
 	Targets  []TargetKind // what the verb may point at
 	Guild    string       // group for help and GUI panels
 	Summary  string       // one line, imperative
+	Hidden   bool         // omitted from the grouped help listing; lookup, parse and dispatch unchanged
 }

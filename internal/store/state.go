@@ -209,6 +209,13 @@ type Character struct {
 	// record shape stays exactly as documented — and Save omits whole
 	// guest records (see Save), so a guest never reaches the file.
 	Guest bool `json:"-"`
+	// Online marks a live session on this record (T13): set by the
+	// engine on Connect, cleared on disconnect — runtime-only like
+	// Guest, json:"-" so state.json keeps the §4.2 shape (a reloaded
+	// character boots offline). The room listing shows player records
+	// only while online; NPC records (Chartype set) never carry a
+	// session and always list.
+	Online bool `json:"-"`
 }
 
 // QuestState is one character's per-quest record (§4.2, Q2b §9.2):
@@ -258,7 +265,13 @@ type Notice struct {
 	ID     string    `json:"id"`
 	At     time.Time `json:"at"`
 	Author string    `json:"author"`
-	Text   string    `json:"text"`
+	// AuthorName is the author's display name captured at post time
+	// (T13): a guest's record dies with their session, but the
+	// read-back keeps the name. Absent/empty on older notices — the
+	// renderer then resolves Author against the snapshot (additive,
+	// v1 unchanged; old state.json files simply lack the key).
+	AuthorName string `json:"author_name,omitempty"`
+	Text       string `json:"text"`
 }
 
 // MailMessage is one mailbox record (§4.2 D11a): id m_<16 hex>,

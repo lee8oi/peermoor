@@ -716,7 +716,11 @@ func ruleReachability(w *World) []error {
 // ruleNumbers: non-negative value/xp/damage/respawn; hp >= 0, and
 // hp == 0 only when the chart is not aggressive and deals no damage
 // (§7.5 rule 7, §7.3 hp rule — the broker (chartype id factor));
-// itemtype price ≥ 1 and ≥ value when present (Q1b §7.4).
+// itemtype price ≥ 1 and ≥ value when present (Q1b §7.4); and — C8 —
+// a quest giver's chart never fights: hp > 0 or damage > 0 on a
+// giver is refused (absent hp reads as 0, so the shipped givers pass;
+// the giver id set comes from w.Quests, and a giver that is not a
+// chartype at all is rule 12's report).
 func ruleNumbers(w *World) []error {
 	var errs []error
 	for _, it := range w.Itemtypes {
@@ -750,7 +754,28 @@ func ruleNumbers(w *World) []error {
 			errs = append(errs, fmt.Errorf("chartype %q: respawn %d must be >= 0", c.ID, c.Respawn))
 		}
 	}
+	// C8: a quest giver never fights — hp > 0 or damage > 0 on the
+	// giver's chart is refused (rule 7's numbers home; rule 7's own
+	// hp-0 clause above stays as is).
+	if givers := giverSet(w); len(givers) > 0 {
+		for _, c := range w.Chartypes {
+			if givers[c.ID] && (c.HP > 0 || c.Damage > 0) {
+				errs = append(errs, fmt.Errorf(
+					"chartype %q: quest giver must have hp 0 and damage 0", c.ID))
+			}
+		}
+	}
 	return errs
+}
+
+// giverSet is every chartype id declared as a quest's giver in
+// content order (C8's ruleNumbers input).
+func giverSet(w *World) map[string]bool {
+	givers := make(map[string]bool, len(w.Quests))
+	for _, q := range w.Quests {
+		givers[q.Giver] = true
+	}
+	return givers
 }
 
 func opposite(d Direction) Direction {

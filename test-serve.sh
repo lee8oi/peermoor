@@ -11,6 +11,11 @@
 set -eu
 cd "$(dirname "$0")"
 
+# Project-local temp (owner 2026-12-31): every temp file stays inside
+# the repo — global /tmp is retired to avoid host permission prompts.
+export TMPDIR="$PWD/tmp"
+mkdir -p "$TMPDIR"
+
 HTTP_ADDR=${PEERMOOR_HTTP:-127.0.0.1:8080}
 TEXT_ADDR=${PEERMOOR_TEXT:-127.0.0.1:4000}
 

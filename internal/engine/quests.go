@@ -407,3 +407,37 @@ func (e *Engine) handleAbandon(charID string, p verbs.Parsed) Outcome {
 		Data:  map[string]any{"quest": target.id, "name": target.name},
 	}}}
 }
+
+// handleQuests wires `quests` (alias `commissions`, C6 §3.2/§5.6,
+// T09): lists the actor's accepted commissions in content order, one
+// line each — the commission's name and its next step. The §5.6
+// listing format is unspecified (gap reported), so the simplest
+// `name — next step` form stands, the step rendered as authored
+// (`<kind> <target>`). None accepted answers the pinned empty line
+// (the no-mail / no-channels empty-list precedent: a session line, no
+// event). Completed quests never list — the filter is status
+// accepted. Extra words never reach here: the parser refuses them
+// (ArgShape none).
+func (e *Engine) handleQuests(charID string, p verbs.Parsed) Outcome {
+	c, out := e.requireActor(charID)
+	if c == nil {
+		return out
+	}
+	var lines []string
+	if e.world != nil {
+		for i := range e.world.Quests { // content order
+			q := &e.world.Quests[i]
+			qs, ok := c.Quests[q.ID]
+			if !ok || qs == nil || qs.Status != store.QuestAccepted ||
+				qs.Step >= len(q.Steps) {
+				continue
+			}
+			s := q.Steps[qs.Step]
+			lines = append(lines, fmt.Sprintf("%s — %s %s", q.Name, s.Kind, s.Target))
+		}
+	}
+	if len(lines) == 0 {
+		return Outcome{Lines: []string{noCommissionsLine}}
+	}
+	return Outcome{Lines: lines}
+}

@@ -3,6 +3,7 @@ package transport
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -19,11 +20,14 @@ import (
 )
 
 // stubStore is an in-memory Store for tests — the account seam only
-// (§4.4: Exists, Authenticate, Create; Position is gone).
+// (§4.4: Exists, Authenticate, Create; Position is gone). createErr,
+// when set, fails every Create — the store-failure control (A1): the
+// seam's own refusal, not a §4.9.6 validation error.
 type stubStore struct {
-	mu       sync.Mutex
-	accounts map[string]string // name -> password
-	created  []string
+	mu        sync.Mutex
+	accounts  map[string]string // name -> password
+	created   []string
+	createErr error
 }
 
 func newStubStore() *stubStore {
@@ -47,6 +51,9 @@ func (st *stubStore) Authenticate(name, password string) (bool, error) {
 func (st *stubStore) Create(name, password string) error {
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	if st.createErr != nil {
+		return st.createErr
+	}
 	st.accounts[name] = password
 	st.created = append(st.created, name)
 	return nil
@@ -105,11 +112,14 @@ func testState() *store.State {
 // addCharacter places a player character (empty chartype, §4.2) in
 // the given room and returns it for further tweaks. It also binds the
 // account of the same name to it (§4.12.1) — characters in these
-// fixtures arrive through their accounts.
+// fixtures arrive through their accounts. T13: fixtures model logged-
+// in sessions (Online) — the room listing shows players only while
+// online; Connect re-marks the flag when the session actually logs in.
 func addCharacter(st *store.State, id, name, room string) *store.Character {
 	c := &store.Character{
 		ID: id, Name: name, Room: room,
 		HP: 30, MaxHP: 30, Level: 1,
+		Online: true,
 	}
 	st.Characters[id] = c
 	st.Accounts[name] = &store.Account{Character: id}
@@ -317,19 +327,21 @@ func TestSessionNewAccountFlow(t *testing.T) {
 	cl.readExact("Peermoor — the lattice is open.\r\n")
 
 	// First attempt: password mismatch restarts at the name prompt.
+	// Both passwords meet §4.9.6 (the transport refuses short ones
+	// before the confirm step — A1).
 	cl.readExact("name: ")
 	cl.send("newbie\r\n")
 	cl.readExact("new account — password: ")
-	cl.send("pw1\r\n")
+	cl.send("password1\r\n")
 	cl.readExact("confirm: ")
-	cl.send("pw2\r\n") // mismatch
+	cl.send("password2\r\n") // mismatch
 
 	cl.readExact("name: ")
 	cl.send("newbie\r\n")
 	cl.readExact("new account — password: ")
-	cl.send("pw1\r\n")
+	cl.send("password1\r\n")
 	cl.readExact("confirm: ")
-	cl.send("pw1\r\n")
+	cl.send("password1\r\n")
 
 	cl.readExact("The Exchange\r\n")
 	cl.readExact("You stand in a brick square.\r\n")
@@ -490,7 +502,7 @@ func TestSessionNoTelnetNegotiation(t *testing.T) {
 	// answered — no option negotiation (§5.1). The engine's parser
 	// sees an unknown word (F5: transport never parses).
 	cl.send("\xff\xfd\x01look\r\n")
-	if line := cl.readLine(); line != "You don't know how to do that." {
+	if line := cl.readLine(); line != "You don't know how to do that. Try 'help'." {
 		t.Errorf("refusal = %q", line)
 	}
 	cl.readExact("> ")
@@ -657,10 +669,11 @@ func TestSessionCrossTransportSay(t *testing.T) {
 }
 
 // newRealStoreServer wires a Server over the REAL store — §4.9.6
-// grammar/password validation lives there, not in the stub — with a
-// running engine behind it. The engine runs on the store's OWN state
-// (the §4.4 production wiring): character creation needs store.Create
-// and BindCharacter on the same State. setup (optional) runs after
+// grammar/password validation lives in account.go (the transport runs
+// those same validators before the seam, A1), with a running engine
+// behind it. The engine runs on the store's OWN state (the §4.4
+// production wiring): character creation needs store.Create and
+// BindCharacter on the same State. setup (optional) runs after
 // Load, before the engine takes the state.
 func newRealStoreServer(t *testing.T, setup func(*store.Store, *store.State)) (*Server, *store.Store) {
 	t.Helper()
@@ -690,32 +703,72 @@ func wsRealServer(t *testing.T, setup func(*store.Store, *store.State)) (*Server
 	return s, real, ts
 }
 
-// TestSessionF8InvalidNewAccountCloses pins §4.9.6 at the TEXT entry
-// point: store.Create refuses an invalid password and an invalid name,
-// login gives up, and the connection closes — no account is created.
-func TestSessionF8InvalidNewAccountCloses(t *testing.T) {
-	cases := []struct{ name, pw string }{
-		{"shorty", "abc"},           // password under 8 runes (§4.9.6)
-		{"Bad_Name!", "longenough"}, // outside [a-z0-9][a-z0-9-]{1,23}
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			s, real := newRealStoreServer(t, nil)
-			cl, done := dial(t, s)
-			cl.readExact("Peermoor — the lattice is open.\r\n")
-			cl.readExact("name: ")
-			cl.send(tc.name + "\r\n")
-			cl.readExact("new account — password: ")
-			cl.send(tc.pw + "\r\n")
-			cl.readExact("confirm: ")
-			cl.send(tc.pw + "\r\n")
-			<-done
-			cl.expectClosed()
+// TestSessionF8InvalidNewAccountExplains pins §4.9.6 + A1 at the TEXT
+// entry point: a refused sign-up tells the player why with the store's
+// own words and returns to the name: prompt — never a silent close,
+// never "store unavailable" for a validation error, no account created.
+func TestSessionF8InvalidNewAccountExplains(t *testing.T) {
+	t.Run("short password", func(t *testing.T) {
+		s, real := newRealStoreServer(t, nil)
+		cl, done := dial(t, s)
+		cl.readExact("Peermoor — the lattice is open.\r\n")
+		cl.readExact("name: ")
+		cl.send("shorty\r\n")
+		cl.readExact("new account — password: ")
+		cl.send("abc\r\n")
+		cl.readExact("password must be at least 8 characters\r\n")
+		cl.readExact("name: ") // back at the prompt, connection open
+		_ = cl.c.Close()
+		<-done
 
-			if n := len(real.State().Accounts); n != 0 {
-				t.Errorf("accounts = %d, want 0 (store.Create refused)", n)
-			}
-		})
+		if n := len(real.State().Accounts); n != 0 {
+			t.Errorf("accounts = %d, want 0 (sign-up refused)", n)
+		}
+	})
+
+	t.Run("bad name", func(t *testing.T) {
+		s, real := newRealStoreServer(t, nil)
+		cl, done := dial(t, s)
+		cl.readExact("Peermoor — the lattice is open.\r\n")
+		cl.readExact("name: ")
+		cl.send("bad name!\r\n")
+		cl.readExact("account name may contain only letters, digits and hyphens, starting with a letter or digit\r\n")
+		cl.readExact("name: ") // back at the prompt, connection open
+		_ = cl.c.Close()
+		<-done
+
+		if n := len(real.State().Accounts); n != 0 {
+			t.Errorf("accounts = %d, want 0 (sign-up refused)", n)
+		}
+	})
+}
+
+// TestSessionStoreFailureSaysUnavailable pins A1's other half at the
+// TEXT entry point: a genuine store-seam failure on sign-up still says
+// "store unavailable" — only then does the connection close (the store
+// is down; there is nothing to retry against).
+func TestSessionStoreFailureSaysUnavailable(t *testing.T) {
+	st := newStubStore()
+	st.createErr = errors.New("store: disk on fire")
+	s := newTestServer(t, st, nil)
+
+	cl, done := dial(t, s)
+	cl.readExact("Peermoor — the lattice is open.\r\n")
+	cl.readExact("name: ")
+	cl.send("newbie\r\n")
+	cl.readExact("new account — password: ")
+	cl.send("longenough\r\n")
+	cl.readExact("confirm: ")
+	cl.send("longenough\r\n")
+	cl.readExact("store unavailable\r\n")
+	cl.expectClosed()
+	<-done
+
+	st.mu.Lock()
+	created := len(st.created)
+	st.mu.Unlock()
+	if created != 0 {
+		t.Errorf("created = %d, want 0", created)
 	}
 }
 
@@ -814,5 +867,90 @@ func TestPromptOrClosedCompletesWhenClientReads(t *testing.T) {
 	}
 	if closed {
 		t.Error("closed = true, want false (prompt delivered)")
+	}
+}
+
+// TestSessionTCPPlainNoANSI pins T19 item 5: the text port renders
+// the same world — placement with its Also-here line, a look block and
+// the combat lines of an opened fight — with zero escape bytes on the
+// wire. The prose gets through complete; no colour rides along.
+func TestSessionTCPPlainNoANSI(t *testing.T) {
+	w := testWorld()
+	w.Chartypes = []content.Chartype{
+		{ID: "tramp", Name: "a road-tramp", Description: "d", HP: 10, Damage: 2, Room: "spur"},
+	}
+	st := newStubStore()
+	st.accounts["alice"] = "secret"
+	state := testState()
+	addCharacter(state, "ch_alice", "alice", "spur")
+	eng := engine.New(state, w, event.New(), nil, 1)
+	go eng.Run()
+	t.Cleanup(func() { _ = eng.Shutdown(2 * time.Second) })
+	s := New(st, eng)
+
+	cl, done := dial(t, s)
+	cl.loginExisting("alice", "secret")
+
+	// Placement block, occupancy line included — plain strings only.
+	cl.readExact("The Spur\r\n")
+	cl.readExact("You stand on open ground.\r\n")
+	cl.readExact("\r\n")
+	cl.readExact("Exits: south.\r\n")
+	cl.readExact("Also here: a road-tramp.\r\n")
+	cl.readExact("> ")
+
+	// A look re-renders the block on this port, still plain.
+	cl.send("look\r\n")
+	cl.readExact("The Spur\r\n")
+	cl.readExact("You stand on open ground.\r\n")
+	cl.readExact("\r\n")
+	cl.readExact("Exits: south.\r\n")
+	cl.readExact("Also here: a road-tramp.\r\n")
+	cl.readExact("> ")
+
+	// Open a fight: the combat line reaches the text port as prose
+	// (retaliation lines may interleave — scan for the attack line).
+	cl.send("attack a road-tramp\r\n")
+	attack := ""
+	for i := 0; i < 8; i++ {
+		if line := cl.readLine(); strings.Contains(line, "You attack a road-tramp.") {
+			attack = line
+			break
+		}
+	}
+	if attack == "" {
+		t.Fatalf("never saw the attack line (seen so far: %q)", cl.seen.String())
+	}
+
+	cl.send("quit\r\n")
+	quit := false
+	for i := 0; i < 12; i++ {
+		if line := cl.readLine(); strings.Contains(line, "You step out of the lattice.") {
+			quit = true
+			break
+		}
+	}
+	if !quit {
+		t.Fatalf("never saw the quit line (seen so far: %q)", cl.seen.String())
+	}
+	<-done
+	// Drain whatever the engine still pushed before the close.
+	if rest, err := io.ReadAll(cl.r); err == nil {
+		cl.seen.Write(rest)
+	}
+
+	// Item 5: zero escape bytes anywhere on the wire …
+	if bytes.ContainsRune(cl.seen.Bytes(), '\x1b') {
+		t.Errorf("ANSI escape byte in TCP output: %q", cl.seen.String())
+	}
+	// … while the world's prose — occupancy, look and combat — got
+	// through byte-complete.
+	for _, want := range []string{
+		"Also here: a road-tramp.\r\n",
+		"You attack a road-tramp.\r\n",
+	} {
+		if !strings.Contains(cl.seen.String(), want) {
+			t.Errorf("TCP output missing %q (seen: %q)", want, cl.seen.String())
+		}
 	}
 }

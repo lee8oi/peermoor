@@ -5,7 +5,7 @@ package engine
 // fresh instance into the hold), infinite stock, and the §4.13 sell
 // and `list` pins holding while a `price` is authored. The mechanics
 // are called directly here — the `buy` verb wrapper (handleBuy),
-// grammar, lines and events are Q3b's (counts 41 verbs / 30 event
+// grammar, lines and events are Q3b's (counts 43 verbs / 30 event
 // types).
 
 import (

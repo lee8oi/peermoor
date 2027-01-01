@@ -4,7 +4,7 @@ package engine
 // handler-side resolution (carried → ground → broker stock while the
 // broker is present), the §5.7 three-line / one-line output, all
 // refusals existing strings, session-only Lines — no event, no dirty,
-// no state change. Counts ride the registry pins (41 verbs / 30 event
+// no state change. Counts ride the registry pins (43 verbs / 30 event
 // types).
 
 import (

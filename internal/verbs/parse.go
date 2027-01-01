@@ -9,8 +9,12 @@ import (
 // Refusal texts (§3.3). Refusals are returned values for the actor's
 // session only — never events, never written to the log.
 const (
-	// RefusalUnknown: the first word matches no name or alias.
-	RefusalUnknown = "You don't know how to do that."
+	// RefusalUnknown: the first word matches no name, alias or unique
+	// verb-name prefix (C4 §5.6 base line — no suggestion).
+	RefusalUnknown = "You don't know how to do that. Try 'help'."
+	// RefusalUnknownSuggestFmt: the C4 line with a closest match
+	// (verb, alias or direction within edit distance 2) inserted.
+	RefusalUnknownSuggestFmt = "You don't know how to do that. Did you mean '%s'? Try 'help'."
 	// RefusalNoArg: an ArgShape none verb received words.
 	RefusalNoArg = "That verb takes no argument."
 	// RefusalWord: an ArgShape word verb that requires its word has
@@ -23,6 +27,18 @@ const (
 	RefusalExtraWord = "One word only."
 	// RefusalNoExit: the direction is not an announced exit of the room.
 	RefusalNoExit = "You can't go that way."
+	// RefusalLookAtWhat: `look at` / `look at the` with nothing left
+	// after the C3 at/the strip (§5.6 C7, pinned in the §3.11 C3
+	// amendment).
+	RefusalLookAtWhat = "Look at what?"
+	// RefusalGetWhat: `get` with no argument (§5.6 C7 — supersedes
+	// RefusalNoItem FOR THIS FORM ONLY; an argument that is present
+	// but unmatched still answers RefusalNoItem).
+	RefusalGetWhat = "Get what?"
+	// RefusalSayWhat: `say` with no argument (§5.6 C7 — supersedes
+	// RefusalNoText FOR THIS FORM ONLY; every other text verb keeps
+	// RefusalNoText).
+	RefusalSayWhat = "Say what?"
 	// RefusalNoItem: no reachable item matches. (Wording provisional.)
 	RefusalNoItem = "You see no such thing."
 	// RefusalNoTarget: no character in the room matches. (Wording
@@ -114,7 +130,7 @@ type Resolver interface {
 // (D1 §3.8).
 type Parsed struct {
 	Verb   Verb
-	Word   string     // word shape: canonical direction, or the topic word
+	Word   string     // word shape: canonical direction, or the topic word — for look, the phrase after the C3 at/the strip
 	Text   string     // text shape: the remainder verbatim
 	Item   *ItemRef   // item shape: the resolved item
 	Target *TargetRef // target shape: the resolved character or self
@@ -200,6 +216,8 @@ func (r *Registry) Parse(line string, res Resolver) (Parsed, *Refusal) {
 		}
 		rest := strings.TrimLeft(line[1:], " \t\r\n")
 		if rest == "" {
+			// D1 §3.8: the shorthand keeps the generic text refusal —
+			// C7's "Say what?" is the `say` word form only (§5.6).
 			return Parsed{}, &Refusal{Text: RefusalNoText}
 		}
 		p := Parsed{Verb: v, Text: rest}
@@ -220,7 +238,38 @@ func (r *Registry) Parse(line string, res Resolver) (Parsed, *Refusal) {
 
 	v, ok := r.Lookup(first)
 	if !ok {
-		return Parsed{}, &Refusal{Text: RefusalUnknown}
+		// C1 (T01): a bare direction word resolves to `go` before
+		// the unknown-command path — `north`/`NORTH` are the same
+		// act as `n`/`go north`. A direction the room does not
+		// announce refuses "You can't go that way." (RefusalNoExit),
+		// never the unknown message. Directions never reach C5 —
+		// they canonicalize here (T01/104).
+		if dir, isDir := canonicalDirection(first); isDir {
+			if rest != "" {
+				return Parsed{}, &Refusal{Text: RefusalExtraWord}
+			}
+			gv, gok := r.Lookup("go")
+			if !gok {
+				return Parsed{}, &Refusal{Text: RefusalUnknown}
+			}
+			return exitArg(gv, dir, res)
+		}
+		// C4 (§5.6): unknown first word — base refusal, plus
+		// `Did you mean '<closest>'?` only when a verb, alias or
+		// direction is within edit distance 2.
+		// C6 (T09): `ask <npc> about <topic>` routes into `talk`'s
+		// handler — not a third verb (two rows → 43). Only the shaped
+		// form routes (SplitAskAbout: a whole-word "about" with a
+		// non-empty phrase on both sides); anything else keeps `ask`
+		// on the unknown-command path below.
+		if strings.EqualFold(first, "ask") {
+			if _, _, ok := SplitAskAbout(rest); ok {
+				if tv, tok := r.Lookup("talk"); tok {
+					return Parsed{Verb: tv, Text: rest}, nil
+				}
+			}
+		}
+		return Parsed{}, &Refusal{Text: r.UnknownRefusal(first)}
 	}
 
 	switch v.ArgShape {
@@ -251,15 +300,31 @@ func (r *Registry) Parse(line string, res Resolver) (Parsed, *Refusal) {
 		// D6b §4.15.5: `look in <container>` passes the phrase
 		// through for the handler (a word verb's normal path would
 		// refuse the second word). Case-insensitive "in" with a
-		// container name after it.
+		// container name after it. Checked BEFORE the C3 at/the
+		// strip so `look in the chest` keeps its D6b precedence
+		// (T08).
 		if v.Name == "look" {
 			if w, more, ok := strings.Cut(rest, " "); ok &&
 				strings.EqualFold(w, "in") && strings.TrimSpace(more) != "" {
 				return Parsed{Verb: v, Text: rest}, nil
 			}
+			// C3 (T08): an optional leading "at" / "at the" is
+			// stripped before matching; nothing left after the
+			// strip refuses "Look at what?" (§5.6 C7).
+			rest = stripLookAt(rest)
+			if rest == "" {
+				return Parsed{}, &Refusal{Text: RefusalLookAtWhat}
+			}
 		}
 		fields := strings.Fields(rest)
 		if len(fields) > 1 {
+			// C3 supersedes the single-word arity pin: look's
+			// argument is a phrase (`look a b`), so the whole
+			// phrase rides Word for the handler's match. Every
+			// other word verb keeps the one-word refusal.
+			if v.Name == "look" {
+				return Parsed{Verb: v, Word: strings.Join(fields, " ")}, nil
+			}
 			return Parsed{}, &Refusal{Text: RefusalExtraWord}
 		}
 		w := fields[0]
@@ -279,10 +344,15 @@ func (r *Registry) Parse(line string, res Resolver) (Parsed, *Refusal) {
 			// an empty remainder — the handler decides what it means
 			// (clear / show / list; bare `buy` lists broker stock).
 			// The text-empty refusal stays for every other text verb
-			// (say, emote, notice, whisper, page, put).
+			// (emote, notice, whisper, page, put); `say` joins the
+			// C7 forms below.
 			switch v.Name {
 			case "away", "describe", "attr", "channel", "mail", "sdesc", "buy":
 				return Parsed{Verb: v}, nil
+			case "say":
+				// C7 (§5.6): empty `say` supersedes the generic
+				// text refusal for this form only.
+				return Parsed{}, &Refusal{Text: RefusalSayWhat}
 			}
 			return Parsed{}, &Refusal{Text: RefusalNoText}
 		}
@@ -290,6 +360,12 @@ func (r *Registry) Parse(line string, res Resolver) (Parsed, *Refusal) {
 
 	case ArgItem:
 		if rest == "" {
+			// C7 (§5.6): bare `get` supersedes the generic item
+			// refusal for this form only; every other item verb
+			// (drop, sell, use) keeps RefusalNoItem.
+			if v.Name == "get" {
+				return Parsed{}, &Refusal{Text: RefusalGetWhat}
+			}
 			return Parsed{}, &Refusal{Text: RefusalNoItem}
 		}
 		// D6b §4.15.5: `get <item> from <container>` (alias take)
@@ -409,10 +485,10 @@ func exitArg(v Verb, dir string, res Resolver) (Parsed, *Refusal) {
 	return Parsed{Verb: v, Word: dir}, nil
 }
 
-// resolveItem matches arg (case-insensitive prefix) against display
-// name or itemtype slug: carried first, then ground. A unique match
-// wins; several matches in one pool refuse naming them; an empty pool
-// of matches falls through to the next.
+// resolveItem matches arg under the C2 four-shape rule (ItemNameHit)
+// against display name or itemtype slug: carried first, then ground.
+// A unique match wins; several matches in one pool refuse naming them;
+// an empty pool of matches falls through to the next.
 func resolveItem(arg string, res Resolver) (*ItemRef, *Refusal) {
 	if res == nil {
 		return nil, &Refusal{Text: RefusalNoItem}
@@ -422,7 +498,8 @@ func resolveItem(arg string, res Resolver) (*ItemRef, *Refusal) {
 
 // resolveItemFrom matches arg against the given pools in order (the
 // §3.3 shape with the pool list supplied by the caller — `get` passes
-// ground only, D4b). A unique match wins; several matches in one pool
+// ground only, D4b), each item hit tested by the C2 four-shape rule
+// (ItemNameHit). A unique match wins; several matches in one pool
 // collapse by itemtype (§3.3 same-itemtype rule, live-test
 // 2026-12-30: one itemtype → the first in pool order; distinct
 // itemtypes refuse naming one representative each); an empty pool of
@@ -432,8 +509,7 @@ func resolveItemFrom(arg string, pools ...[]ItemRef) (*ItemRef, *Refusal) {
 	for _, pool := range pools {
 		var matches []ItemRef
 		for _, it := range pool {
-			if strings.HasPrefix(strings.ToLower(it.Name), low) ||
-				strings.HasPrefix(strings.ToLower(it.Itemtype), low) {
+			if ItemNameHit(low, it.Name, it.Itemtype) {
 				matches = append(matches, it)
 			}
 		}
@@ -492,7 +568,8 @@ func resolveItemAll(arg string, res Resolver) (*ItemRef, *Refusal) {
 }
 
 // resolveItemAllFrom is resolveItemAll's pool-list form (the §3.3
-// shape, caller-supplied pools): the D13 same-itemtype collapse over
+// shape, caller-supplied pools; each item hit tested by the C2
+// four-shape rule, ItemNameHit): the D13 same-itemtype collapse over
 // the matches — one representative per itemtype in first-occurrence
 // order. `get all <item>` (§3.2) passes the ground pool only (D4b:
 // get never consults the pack); no match in the pools → RefusalNoItem.
@@ -501,8 +578,7 @@ func resolveItemAllFrom(arg string, pools ...[]ItemRef) (*ItemRef, *Refusal) {
 	var matches []ItemRef
 	for _, pool := range pools {
 		for _, it := range pool {
-			if strings.HasPrefix(strings.ToLower(it.Name), low) ||
-				strings.HasPrefix(strings.ToLower(it.Itemtype), low) {
+			if ItemNameHit(low, it.Name, it.Itemtype) {
 				matches = append(matches, it)
 			}
 		}
@@ -519,14 +595,35 @@ func resolveItemAllFrom(arg string, pools ...[]ItemRef) (*ItemRef, *Refusal) {
 	}
 }
 
+// SplitAskAbout cuts the C6 `ask <npc> about <topic>` shape (T09): the
+// first whole-word "about" (case-insensitive, space-delimited on both
+// sides) with a non-empty phrase before and after it (trimmed).
+// ok=false when the shape is absent — Parse then keeps `ask` on the
+// unknown-command path, and handleTalk treats its whole text as the
+// target phrase. One rule on both sides of the wire: the parser
+// validates with it, the engine handler re-cuts with it.
+func SplitAskAbout(text string) (npc, topic string, ok bool) {
+	low := strings.ToLower(text)
+	i := strings.Index(low, " about ")
+	if i < 0 {
+		return "", "", false
+	}
+	npc = strings.TrimSpace(text[:i])
+	topic = strings.TrimSpace(text[i+len(" about "):])
+	if npc == "" || topic == "" {
+		return "", "", false
+	}
+	return npc, topic, true
+}
+
 // resolveTarget matches arg against the characters in the room, or
 // resolves self/me where the verb allows it (§3.3). Two-pass (D12
-// §3.12): pass 1 is the unique CI prefix on the display name — the
-// §3.3 article-strip rule (raw prefix OR article-normalized prefix,
-// see namePrefixHit) — and any name hit wins, sdesc is never
-// consulted; only on zero name hits does pass 2 match by CI
-// word-prefix on sdesc. Ambiguity in either pass lists each match's
-// listed form (sdesc when set, else display name).
+// §3.12): pass 1 is the C10 three-way character match (charNameHit —
+// full name / name-minus-article / any word, commas ignored; T09
+// grows the §3.3 article-strip rule here) — and any name hit wins,
+// sdesc is never consulted; only on zero name hits does pass 2 match
+// by CI word-prefix on sdesc. Ambiguity in either pass lists each
+// match's listed form (sdesc when set, else display name).
 func resolveTarget(arg string, v Verb, res Resolver) (*TargetRef, *Refusal) {
 	low := strings.ToLower(arg)
 	if allowsSelf(v) && (low == "self" || low == "me") {
@@ -538,7 +635,7 @@ func resolveTarget(arg string, v Verb, res Resolver) (*TargetRef, *Refusal) {
 	chars := res.Characters()
 	var matches []CharacterRef
 	for _, c := range chars {
-		if namePrefixHit(low, c.Name) {
+		if charNameHit(arg, c.Name) {
 			matches = append(matches, c)
 		}
 	}
@@ -559,6 +656,30 @@ func resolveTarget(arg string, v Verb, res Resolver) (*TargetRef, *Refusal) {
 	default:
 		return nil, ambiguous(matches, listedForm)
 	}
+}
+
+// stripLookAt removes a leading "at" / "at the" word sequence from a
+// look argument (C3 §3.11, T08): case-insensitive, word-boundary
+// ("atom" keeps its "at"), and "at the" with nothing after it strips
+// to empty so the caller can refuse "Look at what?". Anything else
+// passes through verbatim — `look a b` keeps the whole phrase.
+func stripLookAt(rest string) string {
+	low := strings.ToLower(rest)
+	if low == "at" {
+		return ""
+	}
+	if !strings.HasPrefix(low, "at ") {
+		return rest
+	}
+	after := strings.TrimLeft(rest[len("at "):], " \t")
+	lowAfter := strings.ToLower(after)
+	if lowAfter == "the" {
+		return ""
+	}
+	if strings.HasPrefix(lowAfter, "the ") {
+		return strings.TrimLeft(after[len("the "):], " \t")
+	}
+	return after
 }
 
 // stripArticle is the verbs-package twin of the engine's helper
@@ -590,6 +711,66 @@ func namePrefixHit(low, name string) bool {
 	}
 	return strings.HasPrefix(strings.ToLower(stripArticle(name)),
 		strings.ToLower(stripArticle(low)))
+}
+
+// charNameHit is the verbs-package twin of the engine's C10 three-way
+// character name match (T08, extended to every character name-prefix
+// site by T09): arg (lowercased, commas removed — "commas ignored")
+// hits when it is a case-insensitive prefix of (a) the full display
+// name, (b) the name without a leading a/an/the, or (c) any
+// whitespace-separated word of the name. Shapes (a)+(b) are exactly
+// the §3.3 article-strip namePrefixHit; (c) tries the raw and
+// article-stripped arg alongside — ItemNameHit's word branch with the
+// slug branch dropped (C10: characters have no slug). Only ever
+// widens; the ambiguity list keeps the listed (article-carrying)
+// forms. An arg that is empty after the comma strip matches nothing
+// (never everything). Twin of the engine helper (handlers.go) — the
+// packages cannot share it (engine imports verbs).
+func charNameHit(arg, name string) bool {
+	low := strings.ToLower(strings.ReplaceAll(arg, ",", ""))
+	if low == "" {
+		return false
+	}
+	if namePrefixHit(low, name) {
+		return true
+	}
+	nlow := strings.ToLower(stripArticle(low))
+	for _, w := range strings.Fields(name) {
+		lw := strings.ToLower(w)
+		if strings.HasPrefix(lw, low) || strings.HasPrefix(lw, nlow) {
+			return true
+		}
+	}
+	return false
+}
+
+// ItemNameHit is the C2 four-shape item match (owner-notes T02,
+// locked decision C2): low (already lowercased) hits when it is a
+// case-insensitive prefix of (a) the full display name, (b) the name
+// without a leading a/an/the, (c) any whitespace-separated word of
+// the name, or (d) the itemtype slug. Shapes (a)+(b) are exactly the
+// §3.3 article-strip two-branch namePrefixHit; (c) and (d) extend it
+// and, like it, try the article-stripped arg (nlow) alongside the raw
+// one — an article on the ARG side is optional too (`get a tag` ≡
+// `get tag`). One rule for every item match: the parser-side pools
+// (resolveItemFrom/resolveItemAllFrom) and the handler-side pools
+// (handleBuy, handleInspect stock, reachPool — put/get-from/look-in
+// and inspect's instance pools) all call this single function. Only
+// ever widens; refusal lists and rendered names keep their listed
+// (article-carrying) forms.
+func ItemNameHit(low, name, slug string) bool {
+	if namePrefixHit(low, name) {
+		return true
+	}
+	nlow := strings.ToLower(stripArticle(low))
+	for _, w := range strings.Fields(name) {
+		lw := strings.ToLower(w)
+		if strings.HasPrefix(lw, low) || strings.HasPrefix(lw, nlow) {
+			return true
+		}
+	}
+	ls := strings.ToLower(slug)
+	return strings.HasPrefix(ls, low) || strings.HasPrefix(ls, nlow)
 }
 
 // sdescWordPrefix reports whether low is a case-insensitive prefix of

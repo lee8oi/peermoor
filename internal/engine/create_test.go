@@ -167,10 +167,12 @@ func TestCreateGuestEphemeral(t *testing.T) {
 		t.Fatalf("store Load: %v", err)
 	}
 	st := persist.State()
-	// alice: a real player in the Exchange, there to see the guest.
+	// alice: a real player in the Exchange, there to see the guest —
+	// T13: fixture models her logged-in session (Online).
 	st.Characters["ch_aaa"] = &store.Character{
 		ID: "ch_aaa", Name: "alice", Room: "exchange",
 		HP: 30, MaxHP: 30, Level: 1,
+		Online: true,
 	}
 	st.Accounts["alice"] = &store.Account{Character: "ch_aaa"}
 	eng := New(st, world, event.New(), persist, 1)
@@ -178,6 +180,11 @@ func TestCreateGuestEphemeral(t *testing.T) {
 	gid, gname := eng.CreateGuest()
 	if gid == "" || !strings.HasPrefix(gname, "guest-") || len(gname) != len("guest-")+4 {
 		t.Fatalf("CreateGuest = %q,%q; want a ch_ id and guest-<4>", gid, gname)
+	}
+	// The transports Connect the guest right after creation — that is
+	// what makes the session (and the record) present for the listing.
+	if _, _, ok := eng.Connect(gid); !ok {
+		t.Fatal("guest Connect must succeed")
 	}
 
 	// Appears in the Exchange and is visible to others: the published
@@ -187,7 +194,10 @@ func TestCreateGuestEphemeral(t *testing.T) {
 	if !ok || g.Room != "exchange" || !g.Guest {
 		t.Fatalf("guest in snapshot = %+v,%v; want exchange + guest flag", g, ok)
 	}
-	if cs := RenderView(snap).Characters("exchange"); len(cs) != 2 {
+	// Inline Connect has no commit to republish (no loop running), so
+	// the view reads a fresh snapshot — the Published frame catches up
+	// on the next tick in production.
+	if cs := RenderView(BuildSnapshot(eng.st, world)).Characters("exchange"); len(cs) != 2 {
 		t.Errorf("exchange view = %+v, want alice and the guest", cs)
 	}
 

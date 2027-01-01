@@ -81,7 +81,7 @@ type Outcome struct {
 // goroutine inside the drain phase — they mutate the world directly
 // and return events; the engine assigns seq and delivers after
 // commit. They never format prose themselves: read-side verbs build
-// their Lines with internal/render shapes. All 41 slice verbs are
+// their Lines with internal/render shapes. All 43 slice verbs are
 // wired in DefaultHandlers; a handler missing from the map is a
 // startup error (SetHandlers refuses it), never a nil call at
 // dispatch.
@@ -146,7 +146,7 @@ type Engine struct {
 	rng      *rand.Rand
 	reg      *verbs.Registry
 	pub      Publisher
-	handlers map[string]HandlerFunc // all 41 slice verbs, installed by New
+	handlers map[string]HandlerFunc // all 43 slice verbs, installed by New
 
 	// World-runtime state: tick-goroutine owned (or the single test
 	// goroutine when the loop is not running).
@@ -316,7 +316,7 @@ func New(st *store.State, world *content.World, log *event.Log, persist *store.S
 }
 
 // SetHandlers replaces the handler map after validating it against
-// the engine's verb registry (§4.6): every verb — all 41 slice verbs
+// the engine's verb registry (§4.6): every verb — all 43 slice verbs
 // — must have a non-nil handler, so a missing one fails at startup
 // instead of at dispatch. On error the engine keeps its current
 // handlers. Set it before Run.
@@ -448,6 +448,10 @@ func (e *Engine) connectNow(charID string) (string, []string, []event.Event, boo
 	if !slices.Contains(e.online, charID) {
 		e.online = append(e.online, charID)
 	}
+	// T13: the record marks itself present for the room listing —
+	// cleared on disconnect (a guest record dies with the session
+	// instead). The snapshot copies the flag with the record.
+	c.Online = true
 	// A connect is a fresh session (D2 §3.9): no recorded input yet
 	// (the idle annotation waits for the first line) and no ignore
 	// list (session-local — a takeover replaces the old session,
@@ -484,11 +488,16 @@ func (e *Engine) disconnectNow(charID string) []event.Event {
 	e.online = slices.DeleteFunc(e.online, func(id string) bool { return id == charID })
 	// Session-local presence records die with the session (D2 §3.9).
 	e.clearSessionRecords(charID)
-	if c, ok := e.st.Characters[charID]; ok && c.Guest {
-		delete(e.st.Characters, charID)
-		// The character record dies with the guest session, so its
-		// browser known set goes too (ids are never reused).
-		e.dropVisited(charID)
+	if c, ok := e.st.Characters[charID]; ok {
+		// T13: a persistent player leaves the room listing until the
+		// next Connect; a guest record dies with the session (§4.12.4).
+		c.Online = false
+		if c.Guest {
+			delete(e.st.Characters, charID)
+			// The character record dies with the guest session, so its
+			// browser known set goes too (ids are never reused).
+			e.dropVisited(charID)
+		}
 	}
 	return evs
 }
@@ -754,7 +763,7 @@ func (e *Engine) drainOne(s submit) ([]event.Event, bool) {
 	}
 	h := e.handlers[p.Verb.Name]
 	if h == nil {
-		// Startup invariant (§4.6): New installs all 41 and
+		// Startup invariant (§4.6): New installs all 43 and
 		// SetHandlers refuses a partial map, so dispatch never
 		// reaches here. Defensive refusal, never a nil call.
 		s.sink.Enqueue(Item{Refusal: verbs.RefusalUnknown})

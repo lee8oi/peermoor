@@ -128,9 +128,9 @@ func TestSection413NoticeIDShape(t *testing.T) {
 }
 
 // §3.3 / §4.13 item argument example: `get brass` resolves the brass
-// token (slug prefix), while `get brass token` matches neither the
-// display name ("a brass token" — not a prefix) nor the slug
-// ("brass-token" ≠ "brass token") and refuses.
+// token (slug prefix). C2 (owner-notes T02, four-shape match) has
+// superseded the old not-a-prefix refusal: `get brass token` is now
+// the name-minus-article phrase and picks the item up too.
 func TestSection413GetBrassExample(t *testing.T) {
 	e := newTestEngine(64)
 	sink := NewSink(8)
@@ -149,13 +149,15 @@ func TestSection413GetBrassExample(t *testing.T) {
 	}
 	firstEvent(t, sink) // item.acquired
 
-	runLine(t, e, sink, "get brass token") // not a prefix — refuses
-	if got := <-sink.C(); got.Refusal != "You see no such thing." {
-		t.Errorf("`get brass token` = %+v, want %q", got, "You see no such thing.")
-	}
+	// Back to the ground: the full name-minus-article phrase resolves
+	// under C2 where it once refused.
+	runLine(t, e, sink, "drop brass")
+	firstEvent(t, sink)                    // item.dropped
+	runLine(t, e, sink, "get brass token") // C2 shape (b)
 	if it := e.st.Items[0]; it.Holder != "ch_aaa" {
-		t.Errorf("item after refusal = %+v, want untouched", it)
+		t.Errorf("item after `get brass token` = %+v, want held by ch_aaa", it)
 	}
+	firstEvent(t, sink) // item.acquired
 }
 
 // §5.5 amended §4.13: renderView.Characters excludes the dead and
@@ -163,10 +165,11 @@ func TestSection413GetBrassExample(t *testing.T) {
 func TestSection413RenderViewNameOrderExcludesDead(t *testing.T) {
 	st := testState()
 	// Out-of-order arrival plus a dead character whose name would sort
-	// first — neither may shape the listing.
-	st.Characters["ch_zzz"] = &store.Character{ID: "ch_zzz", Name: "zoe", Room: "exchange"}
-	st.Characters["ch_bbb"] = &store.Character{ID: "ch_bbb", Name: "bob", Room: "exchange"}
-	st.Characters["ch_ded"] = &store.Character{ID: "ch_ded", Name: "aardvark", Room: "exchange", Dead: true}
+	// first — neither may shape the listing. T13: the arrival-order
+	// players model logged-in sessions (Online), like testState's.
+	st.Characters["ch_zzz"] = &store.Character{ID: "ch_zzz", Name: "zoe", Room: "exchange", Online: true}
+	st.Characters["ch_bbb"] = &store.Character{ID: "ch_bbb", Name: "bob", Room: "exchange", Online: true}
+	st.Characters["ch_ded"] = &store.Character{ID: "ch_ded", Name: "aardvark", Room: "exchange", Dead: true, Online: true}
 
 	view := RenderView(BuildSnapshot(st, testWorld()))
 	got := view.Characters("exchange")

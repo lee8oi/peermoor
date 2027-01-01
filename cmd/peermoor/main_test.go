@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -12,6 +13,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	ws "github.com/lee8oi/websockets"
 )
 
 func runCmd(args ...string) (code int, stdout, stderr string) {
@@ -171,7 +174,7 @@ func TestServeLifecycle(t *testing.T) {
 	go func() {
 		code <- serveRun(
 			filepath.Join("..", "..", "content"), dataDir,
-			"127.0.0.1:0", "127.0.0.1:0", &out, io.Discard, stop)
+			"127.0.0.1:0", "127.0.0.1:0", nil, &out, io.Discard, stop)
 	}()
 
 	// Both listeners report their addresses on stdout.
@@ -245,7 +248,7 @@ func TestServeFreshDataDirBeforeFirstJournal(t *testing.T) {
 	go func() {
 		code <- serveRun(
 			filepath.Join("..", "..", "content"), dataDir,
-			"127.0.0.1:0", "127.0.0.1:0", &out, io.Discard, stop)
+			"127.0.0.1:0", "127.0.0.1:0", nil, &out, io.Discard, stop)
 	}()
 
 	// Both listeners report (TestServeLifecycle's pattern) — the
@@ -315,5 +318,171 @@ func TestServeFreshDataDirBeforeFirstJournal(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("serve did not stop on SIGTERM")
+	}
+}
+
+// TestServeStopsOnSIGINT: Ctrl-C takes the same drain path as
+// SIGTERM (T16 item 1) — serve() wires both signals into the one
+// stop channel, so SIGINT → stop accepting → engine.Shutdown →
+// exit 0. The signal is sent to this test process after serve has
+// reported its listeners (signal.Notify runs before they open); if
+// the wiring is missing, SIGINT's default action kills the run —
+// that crash is the failure signal.
+func TestServeStopsOnSIGINT(t *testing.T) {
+	dataDir := t.TempDir()
+	args := []string{
+		"-content", filepath.Join("..", "..", "content"),
+		"-data", dataDir,
+		"-http", "127.0.0.1:0",
+		"-text", "127.0.0.1:0",
+	}
+	var out syncOut
+	code := make(chan int, 1)
+	go func() {
+		code <- serve(args, &out, io.Discard)
+	}()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		s := out.String()
+		_, okH := listenAddr(s, "http")
+		_, okX := listenAddr(s, "text")
+		if okH && okX {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("serve never reported its listeners: %q", s)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
+		t.Fatalf("send SIGINT: %v", err)
+	}
+	select {
+	case c := <-code:
+		if c != 0 {
+			t.Errorf("serve exit = %d, want 0 after SIGINT", c)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("serve did not stop on SIGINT")
+	}
+}
+
+// TestHTTPServerReadHeaderTimeout pins the serve HTTP server's
+// read-header timeout (T16 item 2): 10 s, built by newHTTPServer on
+// every serve path.
+func TestHTTPServerReadHeaderTimeout(t *testing.T) {
+	if got := newHTTPServer(nil).ReadHeaderTimeout; got != 10*time.Second {
+		t.Errorf("ReadHeaderTimeout = %v, want 10s", got)
+	}
+}
+
+// TestServeOriginFlag pins T17 item 1 end to end, through the real
+// serve flag path: -origin is repeatable and UNIONED with the
+// loopback origins — the flag only ADDS, so loopback upgrades even
+// when it is present, and with no flag only loopback upgrades. Each
+// value is an exact-match allowlist entry: scheme and host must
+// match after the module's normalization, no wildcards (the
+// scheme-mismatch refusal below).
+func TestServeOriginFlag(t *testing.T) {
+	cases := []struct {
+		name   string
+		extra  []string // -origin values, repeated in order
+		allow  []string // origins ({port} substituted) that must upgrade
+		refuse []string // origins that must be refused with 403
+	}{
+		{
+			name:  "absent loopback only",
+			allow: []string{"http://127.0.0.1:{port}", "http://localhost:{port}"},
+			// Nothing else passes without the flag.
+			refuse: []string{"http://app.example"},
+		},
+		{
+			name:  "present adds to loopback",
+			extra: []string{"http://app.example", "https://play.example"},
+			allow: []string{
+				"http://127.0.0.1:{port}",
+				"http://localhost:{port}",
+				"http://app.example",
+				"https://play.example",
+			},
+			// An unlisted origin, and a scheme mismatch on a listed
+			// host — exact match, not a host suffix.
+			refuse: []string{"http://evil.example", "http://play.example"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			args := []string{
+				"-content", filepath.Join("..", "..", "content"),
+				"-data", t.TempDir(),
+				"-http", "127.0.0.1:0",
+				"-text", "127.0.0.1:0",
+			}
+			for _, o := range tc.extra {
+				args = append(args, "-origin", o)
+			}
+			var out syncOut
+			code := make(chan int, 1)
+			go func() { code <- serve(args, &out, io.Discard) }()
+
+			// Both listeners reported (the TestServeStopsOnSIGINT
+			// pattern): the HTTP address carries the real port.
+			deadline := time.Now().Add(5 * time.Second)
+			var httpAddr string
+			for {
+				s := out.String()
+				if h, ok := listenAddr(s, "http"); ok {
+					httpAddr = h
+				}
+				if httpAddr != "" && strings.Contains(s, "text listening on ") {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("serve never reported its listeners: %q", s)
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			_, port, err := net.SplitHostPort(httpAddr)
+			if err != nil {
+				t.Fatalf("split http addr %q: %v", httpAddr, err)
+			}
+			withPort := func(o string) string { return strings.ReplaceAll(o, "{port}", port) }
+
+			for _, origin := range tc.allow {
+				o := withPort(origin)
+				conn, err := ws.ClientDial("ws://"+httpAddr+"/ws", 2*time.Second, ws.Origin(o))
+				if err != nil {
+					t.Errorf("Origin %s: %v, want upgrade", o, err)
+					continue
+				}
+				_ = conn.Close()
+			}
+			for _, origin := range tc.refuse {
+				o := withPort(origin)
+				_, err := ws.ClientDial("ws://"+httpAddr+"/ws", 2*time.Second, ws.Origin(o))
+				if err == nil {
+					t.Errorf("Origin %s: upgraded, want the 403 refusal", o)
+					continue
+				}
+				if !strings.Contains(err.Error(), "403") {
+					t.Errorf("Origin %s: err = %v, want the 403 refusal", o, err)
+				}
+			}
+
+			// Clean stop: SIGINT → drain → exit 0.
+			if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
+				t.Fatalf("send SIGINT: %v", err)
+			}
+			select {
+			case c := <-code:
+				if c != 0 {
+					t.Errorf("serve exit = %d, want 0", c)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("serve did not stop on SIGINT")
+			}
+		})
 	}
 }

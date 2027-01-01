@@ -8,7 +8,7 @@ package main
 // routing table north of the Trunk (the trace-the-route commission
 // accepted off the traceroute's dialogue keyword, its goto/kill/
 // acquire steps walked to completion and the 20-mark reward, then
-// the traceroute patrol arrival, the leak's flapper ambush, the
+// the stray ping's patrol arrival, the leak's flapper ambush, the
 // prefix drop and sale) — then the colo east of the Cut (the
 // clear-the-rack commission accepted off the cage hand's dialogue
 // keyword and walked goto → kill → acquire to its 20-mark reward on
@@ -102,7 +102,7 @@ func startSliceServe(t *testing.T) *sliceServe {
 	go func() {
 		sv.code <- serveRun(
 			filepath.Join("..", "..", "content"), sv.dataDir,
-			"127.0.0.1:0", "127.0.0.1:0", sv.out, io.Discard, sv.stop)
+			"127.0.0.1:0", "127.0.0.1:0", nil, sv.out, io.Discard, sv.stop)
 	}()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
@@ -147,7 +147,7 @@ func findSliceChar(st *store.State, name string) *store.Character {
 // assertSliceState reloads state.json through the store loader (§4.3
 // fail-closed — a torn or inconsistent file refuses here) and checks
 // the script's residue: the killer home with XP 59 / level 3 / 63
-// marks (the slice's 20, area 5's traceroute 5 + flapper 16, area
+// marks (the slice's 20, area 5's stray ping 5 + flapper 16, area
 // 6's crawler 18 — the XP pins every kill; 59 stops one short of the
 // level-4 threshold at 60; marks carry the three sales — brass 5,
 // prefix 8, jumper 10 — plus trace-the-route's 20 and
@@ -176,7 +176,7 @@ func assertSliceState(t *testing.T, dataDir, charName, noticeText string) {
 		t.Errorf("room = %q, want exchange (the script ends at the broker)", killer.Room)
 	}
 	if killer.XP != 59 {
-		t.Errorf("XP = %d, want 59 (6 + 14 slice, +5 traceroute, +16 flapper, +18 crawler)", killer.XP)
+		t.Errorf("XP = %d, want 59 (6 + 14 slice, +5 stray ping, +16 flapper, +18 crawler)", killer.XP)
 	}
 	if killer.Level != 3 {
 		t.Errorf("level = %d, want 3 (59 XP stays under §1.7's level-4 threshold of 60)", killer.Level)
@@ -332,6 +332,11 @@ type sliceWS struct {
 	pos      int      // cursor into out; test goroutine only
 	refusals []string
 	events   []string
+	// lastInput paces sendInput to the server's per-session input
+	// limit (T17: 5 lines/sec — extras answered "Slow down."): the
+	// walk is scripted, but it must not move faster than the limit
+	// allows or the pass trips the rate refusal.
+	lastInput time.Time
 }
 
 func dialSliceWS(t *testing.T, httpAddr string) *sliceWS {
@@ -369,8 +374,18 @@ func (wc *sliceWS) send(t *testing.T, env map[string]any) {
 	}
 }
 
+// sendInput sends one input line, spaced so consecutive sends are at
+// least the T17 rate window's fifth-slot apart (210 ms > 1000/5 ms):
+// every send then lands ≥1 s after the fifth-before on the server's
+// sliding window, so the scripted walk never draws "Slow down."
 func (wc *sliceWS) sendInput(t *testing.T, line string) {
 	t.Helper()
+	if !wc.lastInput.IsZero() {
+		if wait := 210*time.Millisecond - time.Since(wc.lastInput); wait > 0 {
+			time.Sleep(wait)
+		}
+	}
+	wc.lastInput = time.Now()
 	wc.send(t, map[string]any{"kind": "input", "line": line})
 }
 
@@ -519,15 +534,15 @@ func (wc *sliceWS) walkToRoutingTable(t *testing.T) {
 }
 
 // sliceArea5Text is the text leg through area 5 (owner decision
-// 2026-12-26): the join north of the Trunk, the traceroute's patrol,
-// the leak's ambush, the prefix home to the broker — and, at its
-// head, the trace-the-route commission (D5): accepted off the
+// 2026-12-26): the join north of the Trunk, the stray ping's patrol
+// grind, the leak's ambush, the prefix home to the broker — and, at
+// its head, the trace-the-route commission (D5): accepted off the
 // traceroute's dialogue keyword, walked goto → kill → acquire to the
 // completed state and the 20-mark reward (§9.2).
 //
 // Two races are scripted around, not through:
 //
-//   - the traceroute patrols every 100 ticks and does not skip an
+//   - the stray ping patrols every 100 ticks and does not skip an
 //     engagement, so the attack waits for a live arrival line — a
 //     step has just happened, the next is 10 s away, and the target
 //     cannot refuse the attack by being gone;
@@ -572,15 +587,15 @@ func sliceArea5Text(t *testing.T, tc *sliceText) {
 
 	for attempt := 0; ; attempt++ {
 		if attempt >= 4 {
-			t.Fatalf("traceroute survived %d engagements", attempt)
+			t.Fatalf("stray ping survived %d engagements", attempt)
 		}
 		if attempt > 0 {
 			tc.walkToRoutingTable(t)
 		}
-		tc.wait(t, "a traceroute arrives.", 30*time.Second)
-		tc.send(t, "attack a traceroute")
-		tc.wait(t, "You attack a traceroute.", 10*time.Second)
-		if tc.waitAny(t, 60*time.Second, "a traceroute is dead.", "You are dead.") == "a traceroute is dead." {
+		tc.wait(t, "a stray ping arrives.", 30*time.Second)
+		tc.send(t, "attack a stray ping")
+		tc.wait(t, "You attack a stray ping.", 10*time.Second)
+		if tc.waitAny(t, 60*time.Second, "a stray ping is dead.", "You are dead.") == "a stray ping is dead." {
 			break
 		}
 		tc.wait(t, "You return to the lattice at The Exchange.", 90*time.Second)
@@ -676,15 +691,15 @@ func sliceArea5WS(t *testing.T, wc *sliceWS) {
 
 	for attempt := 0; ; attempt++ {
 		if attempt >= 4 {
-			t.Fatalf("traceroute survived %d engagements", attempt)
+			t.Fatalf("stray ping survived %d engagements", attempt)
 		}
 		if attempt > 0 {
 			wc.walkToRoutingTable(t)
 		}
-		wc.waitLine(t, "a traceroute arrives.", 30*time.Second)
-		wc.sendInput(t, "attack a traceroute")
-		wc.waitLine(t, "You attack a traceroute.", 10*time.Second)
-		if wc.waitAnyLine(t, 60*time.Second, "a traceroute is dead.", "You are dead.") == "a traceroute is dead." {
+		wc.waitLine(t, "a stray ping arrives.", 30*time.Second)
+		wc.sendInput(t, "attack a stray ping")
+		wc.waitLine(t, "You attack a stray ping.", 10*time.Second)
+		if wc.waitAnyLine(t, 60*time.Second, "a stray ping is dead.", "You are dead.") == "a stray ping is dead." {
 			break
 		}
 		wc.waitLine(t, "You return to the lattice at The Exchange.", 90*time.Second)
@@ -1169,8 +1184,8 @@ func sliceTextPass(t *testing.T, sv *sliceServe) {
 	tc.wait(t, "You reach level 2.", 10*time.Second)
 	tc.wait(t, "a line-tapper drops a brass tag.", 10*time.Second)
 
-	// The §3.3 example picks the drop up ("get brass token" would
-	// not resolve — §4.13).
+	// The §3.3 example picks the drop up (C2, owner-notes T02: the
+	// fuller "get brass token" phrase resolves too now).
 	tc.send(t, "get brass")
 	tc.wait(t, "You pick up a brass tag.", 10*time.Second)
 

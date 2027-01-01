@@ -8,7 +8,7 @@ import (
 // wantTable pins the §3.2 slice table — names, aliases, shapes,
 // targets, guilds and summaries are the contract.
 var wantTable = []Verb{
-	{Name: "look", Aliases: []string{"l"}, ArgShape: ArgWord, Guild: GuildMovement, Summary: "look around the room, or at a keyword or exit"},
+	{Name: "look", Aliases: []string{"l", "examine"}, ArgShape: ArgWord, Guild: GuildMovement, Summary: "look around the room, or at a keyword or exit"},
 	{Name: "go", Aliases: []string{"n", "s", "e", "w"}, ArgShape: ArgWord, Targets: []TargetKind{TargetExit}, Guild: GuildMovement, Summary: "walk through an exit"},
 	{Name: "say", ArgShape: ArgText, Guild: GuildTalk, Summary: "speak to the room"},
 	{Name: "emote", ArgShape: ArgText, Guild: GuildTalk, Summary: "perform an action"},
@@ -49,15 +49,17 @@ var wantTable = []Verb{
 	{Name: "pick", ArgShape: ArgWord, Guild: GuildMovement, Summary: "pick a lock — always refused"},
 	{Name: "abandon", ArgShape: ArgText, Guild: GuildSelf, Summary: "abandon an accepted commission"},
 	{Name: "inspect", ArgShape: ArgText, Guild: GuildItems, Summary: "examine an item — description and value"},
+	{Name: "talk", ArgShape: ArgText, Targets: []TargetKind{TargetCharacter}, Guild: GuildTalk, Summary: "talk to a character, or ask about a topic"},
+	{Name: "quests", Aliases: []string{"commissions"}, ArgShape: ArgNone, Guild: GuildSelf, Summary: "list accepted commissions and each one's next step"},
 }
 
 func TestSliceTableMatchesDoc(t *testing.T) {
-	if len(wantTable) != 41 {
-		t.Fatalf("wantTable has %d entries, §3.2 defines 41", len(wantTable))
+	if len(wantTable) != 43 {
+		t.Fatalf("wantTable has %d entries, §3.2 defines 43", len(wantTable))
 	}
 	got := Default.Verbs()
-	if len(got) != 41 {
-		t.Fatalf("Default has %d verbs, want 41", len(got))
+	if len(got) != 43 {
+		t.Fatalf("Default has %d verbs, want 43", len(got))
 	}
 	for i, w := range wantTable {
 		g := got[i]
@@ -177,5 +179,92 @@ func TestDefaultIsIndexedAndUnchanged(t *testing.T) {
 	again, _ := Default.Lookup("go")
 	if again.Aliases[0] != "n" {
 		t.Error("Lookup exposes the registry's internal alias slice")
+	}
+}
+
+// TestLookupUniqueNamePrefix is the C5 registry-level contract: exact
+// name/alias first, then a unique verb-name prefix; two-or-more name
+// hits fail; aliases are never prefix-matched.
+func TestLookupUniqueNamePrefix(t *testing.T) {
+	ok := map[string]string{
+		"stat":   "status",
+		"sta":    "status",
+		"invent": "inventory",
+		"tim":    "time",
+		"fle":    "flee",
+	}
+	for in, want := range ok {
+		v, found := Default.Lookup(in)
+		if !found {
+			t.Errorf("Lookup(%q): not found (want unique prefix %q)", in, want)
+			continue
+		}
+		if v.Name != want {
+			t.Errorf("Lookup(%q) = %q, want %q", in, v.Name, want)
+		}
+	}
+
+	// Exact wins: alias hit before any prefix reading.
+	exact := map[string]string{"inv": "inventory", "i": "inventory", "a": "attack", "l": "look"}
+	for in, want := range exact {
+		v, found := Default.Lookup(in)
+		if !found || v.Name != want {
+			t.Errorf("Lookup(%q) = %q,%v; want exact %q", in, v.Name, found, want)
+		}
+	}
+
+	// Ambiguous prefixes fail (not guessed). Real collisions:
+	// in=inventory+inspect, lo=look+lock, at=attack+attr,
+	// c=channel+close, d=drop+describe, b=block+buy, p=page+…, …
+	for _, in := range []string{"in", "lo", "at", "un", "d", "c", "b", "p"} {
+		if v, ok := Default.Lookup(in); ok {
+			t.Errorf("Lookup(%q) = %q, want fail (ambiguous verb-name prefix)", in, v.Name)
+		}
+	}
+
+	// Not verb-name prefixes: full directions and junk stay unknown.
+	for _, in := range []string{"north", "bogus", "xyzzy"} {
+		if _, ok := Default.Lookup(in); ok {
+			t.Errorf("Lookup(%q): must not resolve", in)
+		}
+	}
+}
+
+// TestSuggestEditDistance pins the C4 Suggest helper: Damerau
+// (OSA) distance ≤2 over names, aliases and full directions;
+// threshold edges at 2 (hit) and 3 (miss); deterministic ties.
+func TestSuggestEditDistance(t *testing.T) {
+	hits := map[string]string{
+		"norht":     "north",     // transposition, Damerau 1
+		"inventroy": "inventory", // transposition, Damerau 1
+		"LOOKS":     "look",      // case-insensitive, distance 1
+		"inventr":   "inventory", // distance 2
+		"norhtx":    "north",     // distance 2
+	}
+	for in, want := range hits {
+		got, ok := Default.Suggest(in)
+		if !ok {
+			t.Errorf("Suggest(%q): no hit, want %q", in, want)
+			continue
+		}
+		if got != want {
+			t.Errorf("Suggest(%q) = %q, want %q", in, got, want)
+		}
+	}
+
+	misses := []string{"xyzzy", "dance", "bogus", "qqqq", "abcd"}
+	for _, in := range misses {
+		if got, ok := Default.Suggest(in); ok {
+			t.Errorf("Suggest(%q) = %q, want no hit (distance ≥3)", in, got)
+		}
+	}
+
+	// UnknownRefusal formats both C4 message shapes.
+	if g := Default.UnknownRefusal("xyzzy"); g != RefusalUnknown {
+		t.Errorf("UnknownRefusal(xyzzy) = %q, want base %q", g, RefusalUnknown)
+	}
+	want := "You don't know how to do that. Did you mean 'north'? Try 'help'."
+	if g := Default.UnknownRefusal("norht"); g != want {
+		t.Errorf("UnknownRefusal(norht) = %q, want %q", g, want)
 	}
 }

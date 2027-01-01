@@ -12,14 +12,14 @@ const wantHelpListing = `movement:
   close - close a door in the room
   go (n, s, e, w) - walk through an exit
   lock - lock a keyed door
-  look (l) - look around the room, or at a keyword or exit
+  look (l, examine) - look around the room, or at a keyword or exit
   open - open a door in the room
-  pick - pick a lock — always refused
   unlock - unlock a keyed door with its key
 talk:
   emote - perform an action
   notice - post a notice on the looking glass
   say - speak to the room
+  talk - talk to a character, or ask about a topic
   whisper - whisper to a character in the room
 items:
   drop - put an item on the ground
@@ -37,6 +37,7 @@ self:
   describe - set or show your description
   help (?) - list verbs, or one verb's usage
   profile - show a character's profile sheet
+  quests (commissions) - list accepted commissions and each one's next step
   quit - end the session
   roll - roll dice
   sdesc - set or show your short description
@@ -66,15 +67,43 @@ func TestHelpListsAllGrouped(t *testing.T) {
 		t.Errorf("listing mismatch:\ngot:\n%s\nwant:\n%s", out, wantHelpListing)
 	}
 
-	// All 41 verbs appear exactly once as a listed entry.
+	// 42 of the 43 verbs appear exactly once as a listed entry —
+	// pick stays a verb (count pin in TestSliceTableMatchesDoc) but
+	// is Hidden, so the grouped listing drops it.
 	listed := 0
 	for _, line := range strings.Split(out, "\n") {
 		if strings.HasPrefix(line, "  ") {
 			listed++
 		}
 	}
-	if listed != 41 {
-		t.Errorf("listed %d verbs, want 41", listed)
+	if listed != 42 {
+		t.Errorf("listed %d verbs, want 42 (43 minus hidden pick)", listed)
+	}
+}
+
+// T16 item 4: pick is hidden from the grouped listing but stays a
+// verb — lookup, explicit help topic and the count pin all hold.
+func TestHelpHidesPickButKeepsVerb(t *testing.T) {
+	if got := len(Default.Verbs()); got != 43 {
+		t.Fatalf("Default has %d verbs, want 43 (hidden ≠ removed)", got)
+	}
+	out, ok := Default.Help("")
+	if !ok {
+		t.Fatal("Help(\"\"): not ok")
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "  pick ") {
+			t.Errorf("pick listed in the grouped help:\n%s", out)
+		}
+	}
+	v, ok := Default.Lookup("pick")
+	if !ok || v.Name != "pick" {
+		t.Errorf("Lookup(pick) = %+v, %v; want the pick verb", v, ok)
+	}
+	// Explicit topic still answers (hiding only the grouped listing).
+	topic, ok := Default.Help("pick")
+	if !ok || !strings.HasPrefix(topic, "pick a lock — always refused") {
+		t.Errorf("Help(pick) = %q, %v; want the summary + usage", topic, ok)
 	}
 }
 
@@ -114,7 +143,7 @@ func TestHelpSingleVerb(t *testing.T) {
 		{"go", "walk through an exit\nusage: go <direction>"},
 		{"n", "walk through an exit\nusage: go <direction>"},  // alias resolves
 		{"GO", "walk through an exit\nusage: go <direction>"}, // case-insensitive
-		{"look", "look around the room, or at a keyword or exit\nusage: look <word>"},
+		{"look", "look around the room, or at a keyword or exit\nusage: look [thing or direction]"},
 		{"time", "show the world clock\nusage: time"},
 		{"use", "consume a consumable in your pack\nusage: use <item>"},
 		{"put", "put <item> in <container>\nusage: put <text>"},
@@ -123,13 +152,14 @@ func TestHelpSingleVerb(t *testing.T) {
 		{"lock", "lock a keyed door\nusage: lock <word>"},
 		{"unlock", "unlock a keyed door with its key\nusage: unlock <word>"},
 		{"pick", "pick a lock — always refused\nusage: pick <word>"},
-		{"l", "look around the room, or at a keyword or exit\nusage: look <word>"},
+		{"l", "look around the room, or at a keyword or exit\nusage: look [thing or direction]"},
 		{"say", "speak to the room\nusage: say <text>"},
-		{"buy", "buy an item from the broker\nusage: buy <text>"},
+		{"buy", "buy an item from the broker\nusage: buy <item>  e.g. buy brass tag"},
 		{"inspect", "examine an item — description and value\nusage: inspect <text>"},
 		{"get", "pick up an item\nusage: get <item>"},
 		{"take", "pick up an item\nusage: get <item>"},
 		{"attack", "fight a character in the room\nusage: attack <target>"},
+		{"flee", "leave a fight\nusage: flee — the room's first announced exit (north, south, east, west order)"},
 		{"help", "list verbs, or one verb's usage\nusage: help <word>"},
 		{"?", "list verbs, or one verb's usage\nusage: help <word>"},
 		{"status", "show your condition\nusage: status"},
@@ -144,6 +174,9 @@ func TestHelpSingleVerb(t *testing.T) {
 		{"describe", "set or show your description\nusage: describe <text>"},
 		{"attr", "set, show or list your attributes\nusage: attr <text>"},
 		{"profile", "show a character's profile sheet\nusage: profile <word>"},
+		{"talk", "talk to a character, or ask about a topic\nusage: talk <text>"},
+		{"quests", "list accepted commissions and each one's next step\nusage: quests"},
+		{"commissions", "list accepted commissions and each one's next step\nusage: quests"}, // alias resolves
 	}
 	for _, tc := range cases {
 		out, ok := Default.Help(tc.topic)
@@ -161,6 +194,25 @@ func TestHelpUnknownTopic(t *testing.T) {
 	out, ok := Default.Help("bogus")
 	if ok || out != "" {
 		t.Errorf("Help(bogus) = %q, %v; want \"\", false", out, ok)
+	}
+}
+
+// C7 (§3.2, locked 2026-12-31): the two pinned usage strings, full
+// output byte-exact — note the TWO spaces before e.g. in the buy line.
+func TestHelpC7UsageStrings(t *testing.T) {
+	cases := map[string]string{
+		"buy":  "buy an item from the broker\nusage: buy <item>  e.g. buy brass tag",
+		"look": "look around the room, or at a keyword or exit\nusage: look [thing or direction]",
+	}
+	for topic, want := range cases {
+		out, ok := Default.Help(topic)
+		if !ok {
+			t.Errorf("Help(%q): not ok", topic)
+			continue
+		}
+		if out != want {
+			t.Errorf("Help(%q) =\n%q\nwant\n%q", topic, out, want)
+		}
 	}
 }
 

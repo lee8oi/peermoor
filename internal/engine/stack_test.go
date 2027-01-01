@@ -4,7 +4,7 @@ package engine
 // get merge / multi-copy, unit grain, sell all / drop all, use-one-unit,
 // cap 100, inventory (xN), qty persistence. Every DONE assertion in
 // tasks/pending/087.md gets a test here (counts ride the existing
-// 41-verb / 30-event pins).
+// 43-verb / 30-event pins).
 
 import (
 	"testing"
