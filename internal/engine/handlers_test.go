@@ -2416,6 +2416,10 @@ func TestTimeClock(t *testing.T) {
 		e.Unsubscribe(sink)
 		sink.Close()
 	}()
+	// Full HP: passive regen (task 142) clamps to a no-op at max, so
+	// it emits no state-wake and the sink carries only the time lines.
+	alice := e.st.Characters["ch_aaa"]
+	alice.HP = alice.MaxHP
 
 	cases := []struct {
 		tick uint64

@@ -37,14 +37,17 @@ func TestHungerClockDisabled(t *testing.T) {
 	}
 
 	// Clock period 1200 from a starving state: no counter change and
-	// no starvation hp-drain.
-	alice.Hunger, alice.Thirst, alice.HP = 0, 0, 25
+	// no starvation hp-drain. Full HP keeps passive regen (task 142)
+	// clamped to a no-op, so the hp figure still reads "unchanged"
+	// (a starvation drain would show 29).
+	alice.Hunger, alice.Thirst, alice.HP = 0, 0, alice.MaxHP
 	e.st.Tick = 1200
 	if err := e.Step(); err != nil {
 		t.Fatal(err)
 	}
-	if alice.Hunger != 0 || alice.Thirst != 0 || alice.HP != 25 {
-		t.Errorf("tick 1200: %d/%d/%d, want 0/0/25 (no starvation drain)", alice.Hunger, alice.Thirst, alice.HP)
+	if alice.Hunger != 0 || alice.Thirst != 0 || alice.HP != alice.MaxHP {
+		t.Errorf("tick 1200: %d/%d/%d, want 0/0/%d (no starvation drain)",
+			alice.Hunger, alice.Thirst, alice.HP, alice.MaxHP)
 	}
 
 	// A dead player is not ticked (RespawnAt keeps vic dead).

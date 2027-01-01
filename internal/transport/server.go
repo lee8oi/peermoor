@@ -420,8 +420,9 @@ func (s *Server) promptLoop(r *lineReader, w *writer, sink *engine.Sink, obs ren
 // is one line to this session only; response lines travel verbatim;
 // an event renders through §5.4 from the published snapshot. It
 // reports whether it wrote anything — a silent render (the actor's
-// "—" view of session.connected, §5.6) writes nothing and must not
-// consume an outstanding input's prompt.
+// "—" view of session.connected, §5.6, and the StateOnly regen
+// state-wake) writes nothing and must not consume an outstanding
+// input's prompt.
 func writeSinkItem(w *writer, it engine.Item, obs render.Observer, eng *engine.Engine) (bool, error) {
 	switch {
 	case it.Refusal != "":

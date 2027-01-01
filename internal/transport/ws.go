@@ -894,6 +894,9 @@ func (s *Server) drainWS(wc *wsConn) {
 			}
 		}
 		// §6.2: re-send state when room/numbers/affordances changed.
+		// A StateOnly item (the silent regen state-wake) falls
+		// through the switch above with nothing written and lands
+		// here — this recheck is the wake's whole purpose.
 		next := s.stateMsg(wc.charID, wc.obs)
 		if !reflect.DeepEqual(next, wc.state) {
 			_ = wsSend(wc.conn, next)
@@ -1035,14 +1038,20 @@ func (s *Server) mapMsg(charID string) mapMsg {
 // affordances computes the §3.4 triples server-side for the browser
 // chips (§6.9, T10/§6.4 L4): row 1 context first — announced exits
 // (N,S,E,W, label carrying the C9-style arrow), each other room
-// character with its C9 kind (icon + name, `look <name>`), a
-// `talk <name>` chip right after a dialogue NPC's look chip (T10b),
-// a `clear <name>` chip ONLY where the kind is hostile, each ground
-// item (`▣ name`), and an exchange-kind room's place features
-// (`▤ broker` → list, `▤ glass` → look glass) — then the
-// always-available set last, relabelled `pack`/`me` (T10: labels are
-// not commands; the sends stay inventory/status). The `more` chip is
-// client-built (T10): it is not a verb and never appears here.
+// character as exactly ONE chip whose verb is the kind default —
+// hostile `clear <name>` (S1's canonical verb; the kind gate means
+// `clear` still only ever reaches hostiles), peaceful npc
+// `talk <name>` (kind-based, so EVERY npc qualifies including
+// dialogue-less ones such as the broker — the existing no-dialogue
+// refusal answers that send), player `look <name>` — labelled with
+// the C9 icon + name (⚔/●/@), then each ground item (`▣ name`) and
+// an exchange-kind room's place features (`▤ broker` → list,
+// `▤ glass` → look glass) — then the always-available set last,
+// relabelled `pack`/`me` (T10: labels are not commands; the sends
+// stay inventory/status). The `more` chip is client-built (T10): it
+// is not a verb and never appears here. web/app.js is display-only:
+// it renders the verb/label the server sends and builds the send
+// from the triple, so the payload shape needs no client change.
 func (s *Server) affordances(room string, obs render.Observer) []Affordance {
 	out := []Affordance{}
 	if room != "" {
@@ -1058,32 +1067,22 @@ func (s *Server) affordances(room string, obs render.Observer) []Affordance {
 				continue
 			}
 			kind := charKind(snap, c.ID)
+			// One chip per character: the kind-default verb IS the
+			// chip, so no duplicate look/attack/talk pairs remain.
+			// The verb follows the C9 kind alone (T12/T10 gating:
+			// `clear` only ever for hostiles, `talk` only ever for
+			// peaceful npcs, `look` for players).
+			verb := "look"
+			switch kind {
+			case kindHostile:
+				verb = "clear"
+			case kindNPC:
+				verb = "talk"
+			}
 			out = append(out, Affordance{
-				Verb: "look", Arg: c.Name,
+				Verb: verb, Arg: c.Name,
 				Label: chipIcon(kind) + " " + c.Name, Kind: kind,
 			})
-			// Talk chips (T10b) only for a peaceful NPC whose
-			// chartype carries dialogue — the snapshot's
-			// DialogueChartypes set gates, so players, hostiles and
-			// dialogue-less npcs never qualify; the chip rides the
-			// same §3.4 triple as its look chip.
-			if kind == kindNPC && snap != nil {
-				if ch, ok := snap.Characters[c.ID]; ok && snap.DialogueChartypes[ch.Chartype] {
-					out = append(out, Affordance{
-						Verb: "talk", Arg: c.Name,
-						Label: "talk " + c.Name, Kind: kind,
-					})
-				}
-			}
-			// Clear chips only for hostiles (T10): quest givers and
-			// the broker are never hostile, so the kind criterion
-			// alone gates — players (empty chartype) never qualify.
-			if kind == kindHostile {
-				out = append(out, Affordance{
-					Verb: "clear", Arg: c.Name,
-					Label: "clear " + c.Name, Kind: kind,
-				})
-			}
 		}
 		for _, g := range view.Ground(room) {
 			out = append(out, Affordance{Verb: "get", Arg: g, Label: "▣ " + g})

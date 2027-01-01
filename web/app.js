@@ -712,7 +712,15 @@ function showLogin() {
 }
 
 function hideLogin() {
+  // Single focus on entry: every path that makes the game view ready —
+  // account login, guest, token-resume at load, re-login after expiry —
+  // funnels through welcome → hideLogin with the card still visible, so
+  // the caret lands in the composer exactly once per entry. A reconnect
+  // welcome re-runs this with the card already hidden; that must not
+  // steal focus back from wherever the user has clicked since.
+  const entry = !ui.loginCard.hidden;
   ui.loginCard.hidden = true;
+  if (entry) ui.input.focus();
 }
 
 // T15: the confirm field exists only for a NEW name, which the client

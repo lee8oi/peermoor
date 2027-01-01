@@ -151,6 +151,16 @@ type Engine struct {
 	// World-runtime state: tick-goroutine owned (or the single test
 	// goroutine when the loop is not running).
 	combat []engagement
+	// regen holds each character's passive-regen clock (task 142):
+	// the tick of the last combat.damage dealt or taken and of the
+	// last passive heal. Runtime-only, never persisted — rebuilt on
+	// the first regen tick after a restart (a missing entry starts
+	// its windows at "now"). Tick-goroutine owned.
+	regen map[string]regenClock
+	// regenWake lists the characters healed this tick; Step enqueues
+	// their silent state-wakes (Item.StateOnly) right after the
+	// publish. Tick-goroutine owned.
+	regenWake []string
 	// online holds connected character ids in connection order —
 	// who (§5.7) lists them in exactly this order.
 	online []string
@@ -352,6 +362,7 @@ func New(st *store.State, world *content.World, log *event.Log, persist *store.S
 		rng:       rand.New(rand.NewPCG(seed, seed^0x9E3779B97F4A7C15)),
 		reg:       verbs.Default,
 		sinks:     map[*Sink]string{},
+		regen:     map[string]regenClock{},
 		lastInput: map[string]time.Time{},
 		ignore:    map[string][]string{},
 		visited:   map[string]map[string]bool{},
@@ -668,10 +679,10 @@ func (e *Engine) closeSinks() {
 
 // Step runs one logical tick of 100 ms of world time (§4.7): no
 // clock, no sleep. Order is fixed (§4.6): drain submits → sight →
-// combat rounds → respawns → voice → hunger → patrol → stamp →
-// commit → publish → push. A dirty tick commits exactly once: one
-// snapshot publish, one push, one save. Returns the save error of a
-// dirty tick, if any.
+// combat rounds → respawns → voice → hunger → regen → patrol →
+// stamp → commit → publish → push. A dirty tick commits exactly
+// once: one snapshot publish, one push, one save. Returns the save
+// error of a dirty tick, if any.
 func (e *Engine) Step() error {
 	if e.stepHook != nil {
 		e.stepHook()
@@ -728,6 +739,16 @@ func (e *Engine) Step() error {
 		dirty = dirty || d
 	}
 
+	// 3e. regen (task 142): passive out-of-combat player HP — after
+	// hunger, before patrol; no event, but a heal marks the tick
+	// dirty so the commit publishes the new HP, and each healed
+	// character's silent state-wake rides behind the publish below
+	// (the §6.2 state recheck has no event to ride; 30 event types
+	// stay 30).
+	evs, d = e.regenPhase()
+	tickEvents = append(tickEvents, evs...)
+	dirty = dirty || d
+
 	// 3b. patrol (§4.15.2): scheduled charts step one room per 100
 	// ticks — after the rounds and respawns (a chart that died this
 	// tick does not step), before the seq stamp.
@@ -750,12 +771,20 @@ func (e *Engine) Step() error {
 		// emit — this only guards the invariant).
 		e.fireMarkedSinks() // a dropped stash must not strand its mark
 		e.afterPush = nil
+		e.regenWake = nil // invariant: heals always mark dirty
 		return nil
 	}
 
 	// 4. commit → publish → push (§4.1: delivery only after commit).
 	e.st.NextSeq = e.log.NextSeq()
 	e.pub.Publish(BuildSnapshot(e.st, e.world))
+	// Passive regen's silent state-wakes (task 142): enqueued right
+	// behind the publish, so the transport's §6.2 state recheck reads
+	// the healed HP — an HP-only change carries no event.
+	for _, id := range e.regenWake {
+		e.wakeState(id)
+	}
+	e.regenWake = nil
 	e.flushDeferred()
 	e.push(tickEvents)
 	// §5.5: the arrival blocks ride their sinks right behind the
@@ -1070,6 +1099,10 @@ func (e *Engine) fightRound(eng *engagement) ([]event.Event, bool) {
 			after = 0
 		}
 		other.HP = after
+		// Passive regen window (task 142): both sides of every
+		// combat.damage — dealt and taken — restart the 10 s clock.
+		e.stampDamage(strikerID)
+		e.stampDamage(otherID)
 		evs = append(evs, event.Event{
 			Type:    event.TypeCombatDamage,
 			Actor:   refOf(striker),

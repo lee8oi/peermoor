@@ -38,7 +38,8 @@
       { "direction": "west", "target": "spur", "state": "announced" },
       { "direction": "east", "target": "loop", "state": "announced" },
       { "direction": "north", "target": "routing-table", "state": "announced" }
-    ]
+    ],
+    "flags": { "safe": true }
   },
   {
     "id": "spur",
@@ -62,7 +63,8 @@
       { "direction": "west", "target": "backbone", "state": "announced" },
       { "direction": "north", "target": "yard", "state": "announced" },
       { "direction": "east", "target": "cut", "state": "announced" }
-    ]
+    ],
+    "flags": { "safe": true }
   },
   {
     "id": "yard",
@@ -73,7 +75,8 @@
     "description": "A shed stacked with spare signs, banners and backdrops left by creators. Loop Street lies south.",
     "exits": [
       { "direction": "south", "target": "loop", "state": "announced" }
-    ]
+    ],
+    "flags": { "safe": true }
   },
   {
     "id": "cut",
@@ -140,7 +143,8 @@
     "description": "Old threads grow here like hedges, pruned by nobody and quoted by everybody. Comment Alley lies south.",
     "exits": [
       { "direction": "south", "target": "leak", "state": "announced" }
-    ]
+    ],
+    "flags": { "safe": true }
   },
   {
     "id": "lost-property-corner",
@@ -152,6 +156,7 @@
     "exits": [
       { "direction": "east", "target": "leak", "state": "announced", "door": { "name": "loose panel" } }
     ],
+    "flags": { "safe": true },
     "items": [ { "type": "prefix" } ]
   },
   {
@@ -164,6 +169,7 @@
     "exits": [
       { "direction": "south", "target": "next-hop", "state": "announced" }
     ],
+    "flags": { "safe": true },
     "extra": {
       "pile": "A drift of lost posts, still warm from the keyboard, each one certain it was about to be famous."
     }
@@ -179,6 +185,7 @@
       { "direction": "west", "target": "cut", "state": "announced" },
       { "direction": "east", "target": "cage-row", "state": "announced" }
     ],
+    "flags": { "safe": true },
     "extra": {
       "bunting": "Rows of little flags, each one a reaction face."
     }
@@ -221,7 +228,8 @@
     "exits": [
       { "direction": "south", "target": "cage-row", "state": "announced" },
       { "direction": "north", "target": "rack", "state": "announced" }
-    ]
+    ],
+    "flags": { "safe": true }
   },
   {
     "id": "rack",
@@ -244,6 +252,7 @@
     "exits": [
       { "direction": "north", "target": "cage-row", "state": "announced" }
     ],
+    "flags": { "safe": true },
     "extra": {
       "chargers": "Rows of chargers bolted to the wall in colours nobody would pick, each socket labelled in careful handwriting — and one that has never been used by anybody."
     },

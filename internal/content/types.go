@@ -42,9 +42,12 @@ const (
 	KindWild     Kind = "wild"
 )
 
-// Flags are room flags. Only exchange and gate rooms carry Safe (§1.4).
-// The flags object is optional in JSON; Safe is a plain bool, so an
-// omitted object decodes to the zero value.
+// Flags are room flags. Safe marks a pest-free room (owner rule
+// 2027-01-01: no hostile chart home or schedule there; §1.4 — no
+// combat starts in a safe room). Any kind may carry it; the shipped
+// safe/pest split is pinned in slice_test. The flags object is
+// optional in JSON; Safe is a plain bool, so an omitted object
+// decodes to the zero value.
 type Flags struct {
 	Safe bool `json:"safe"`
 }

@@ -260,8 +260,10 @@ func TestValidateRule4Symmetry(t *testing.T) {
 
 func TestValidateRule5Flags(t *testing.T) {
 	w := validWorld()
-	// A safe yard, symmetrically wired and reachable, so the only
-	// error is the flag itself.
+	// A safe yard, symmetrically wired and reachable: the safe flag
+	// is legal on any kind (owner 2027-01-01: safe = pest-free, not
+	// a kind restriction — superseding §7.5's exchange/gate-only
+	// rule 5; the shipped split is pinned in slice_test).
 	w.Rooms[0].Exits = append(w.Rooms[0].Exits, Exit{Direction: South, Target: "yard", State: Announced})
 	w.Rooms = append(w.Rooms, Room{
 		ID: "yard", Name: "The Yard", Kind: KindWild, Description: "d",
@@ -270,11 +272,9 @@ func TestValidateRule5Flags(t *testing.T) {
 		Flags: Flags{Safe: true},
 	})
 
-	errs := Validate(w)
-	if len(errs) != 1 {
-		t.Fatalf("got %d errors, want 1: %v", len(errs), errs)
+	if errs := Validate(w); len(errs) != 0 {
+		t.Fatalf("safe wild room: got %d errors, want 0: %v", len(errs), errs)
 	}
-	assertHas(t, errs, `room "yard": safe flag on kind "wild"`)
 }
 
 func TestValidateRule6Reachability(t *testing.T) {
@@ -436,8 +436,9 @@ func TestValidateRule7GiverNeverFights(t *testing.T) {
 }
 
 func TestValidateRuleOrder(t *testing.T) {
-	// One violation per rule (rule 6 contributes three rooms); the
-	// returned slice must be ordered 1,2,3,4,5,6…,7.
+	// One violation per enforced rule (rule 6 contributes three
+	// rooms; rule 5 no longer runs — safe flags are legal on any
+	// kind); the returned slice must be ordered 1,2,3,4,6…,7.
 	w := &World{
 		Realms: []Realm{
 			{ID: "peermoor", Name: "Peermoor", Blurb: "b"},
@@ -458,7 +459,7 @@ func TestValidateRuleOrder(t *testing.T) {
 				X: intPtr(0), Y: intPtr(1)},
 			{ID: "bad", Name: "Bad", Realm: "peermoor", Kind: "town", Description: "d", // rules 1 + 6
 				X: intPtr(2), Y: intPtr(0)},
-			{ID: "wild1", Name: "Wild", Realm: "peermoor", Kind: KindRoute, Description: "d", // rules 5 + 6 + 13
+			{ID: "wild1", Name: "Wild", Realm: "peermoor", Kind: KindRoute, Description: "d", // rules 6 + 13
 				Flags: Flags{Safe: true}, X: intPtr(2), Y: intPtr(0)}, // shares bad's cell
 			{ID: "lost", Name: "Lost", Realm: "peermoor", Kind: KindWild, Description: "d", // rule 6
 				X: intPtr(3), Y: intPtr(0)},
@@ -469,17 +470,16 @@ func TestValidateRuleOrder(t *testing.T) {
 	}
 
 	errs := Validate(w)
-	// One per rule 1–7 (rule 6 contributes three rooms) plus rule 13's
-	// duplicate cell: 9 + 1.
-	if len(errs) != 10 {
-		t.Fatalf("got %d errors, want 10: %v", len(errs), errs)
+	// One per enforced rule (rule 6 contributes three rooms) plus
+	// rule 13's duplicate cell: 8 + 1.
+	if len(errs) != 9 {
+		t.Fatalf("got %d errors, want 9: %v", len(errs), errs)
 	}
 	markers := []string{
 		`invalid kind`,       // 1
 		`duplicate realm id`, // 2
 		`is not a room`,      // 3
 		`no reverse exit`,    // 4
-		`safe flag on kind`,  // 5
 		`not reachable`,      // 6
 		`must be >= 0`,       // 7
 		`duplicate cell`,     // 13

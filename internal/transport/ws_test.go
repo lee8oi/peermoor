@@ -1074,13 +1074,12 @@ func readChips(t *testing.T, state map[string]any) []chip {
 }
 
 // TestWSAffordancesContextRow pins T10 row 1 in a wild room: the
-// arrow exit chip, per-character C9-kind look chips (⚔ hostile, ●
-// npc, @ player), a `clear` chip ONLY for the hostile (never the
-// peaceful NPC, never a player), the ▣ ground item, and the pack/me
-// row-2 labels. No `talk`/`more` entries: neither fixture chartype
-// carries dialogue (T10b gates talk on the snapshot's
-// DialogueChartypes set — see TestWSAffordancesTalkChip) and `more`
-// is client-built.
+// arrow exit chip, ONE kind-default chip per character — npc →
+// `talk <name>` (● label), hostile → `clear <name>` (⚔ label, never
+// a `look` chip), player → `look <name>` (@ label) — the ▣ ground
+// item, and the pack/me row-2 labels. The dialogue-less npc still
+// gets its talk chip (kind-based, not dialogue-based) and `more` is
+// client-built.
 func TestWSAffordancesContextRow(t *testing.T) {
 	w := testWorld()
 	w.Chartypes = []content.Chartype{
@@ -1101,9 +1100,8 @@ func TestWSAffordancesContextRow(t *testing.T) {
 	// name): a helper, a road-tramp, bob — alice is the observer.
 	want := []chip{
 		{verb: "go", arg: "south", label: "→ south"},
-		{verb: "look", arg: "a helper", label: "● a helper", kind: "npc"},
-		{verb: "look", arg: "a road-tramp", label: "⚔ a road-tramp", kind: "hostile"},
-		{verb: "clear", arg: "a road-tramp", label: "clear a road-tramp", kind: "hostile"},
+		{verb: "talk", arg: "a helper", label: "● a helper", kind: "npc"},
+		{verb: "clear", arg: "a road-tramp", label: "⚔ a road-tramp", kind: "hostile"},
 		{verb: "look", arg: "bob", label: "@ bob", kind: "player"},
 		{verb: "get", arg: "a brass token", label: "▣ a brass token"},
 		{verb: "look", label: "look"},
@@ -1119,8 +1117,11 @@ func TestWSAffordancesContextRow(t *testing.T) {
 
 // TestWSAffordancesExchangeFeatures pins T10's exchange place
 // features: ▤ broker (sends list) and ▤ glass (sends look glass)
-// alongside the broker's ● look chip — and, because factor is never
-// hostile (hp 0), no clear chip anywhere in the room.
+// alongside the broker's ● `talk` chip — the no-dialogue edge: the
+// kind rule qualifies EVERY peaceful npc, so the dialogue-less broker
+// gets `talk` and answers with the existing no-dialogue refusal.
+// Because factor is never hostile (hp 0), no clear chip appears
+// anywhere in the room.
 func TestWSAffordancesExchangeFeatures(t *testing.T) {
 	w := testWorld()
 	w.Chartypes = []content.Chartype{
@@ -1133,7 +1134,7 @@ func TestWSAffordancesExchangeFeatures(t *testing.T) {
 
 	want := []chip{
 		{verb: "go", arg: "north", label: "→ north"},
-		{verb: "look", arg: "the broker", label: "● the broker", kind: "npc"},
+		{verb: "talk", arg: "the broker", label: "● the broker", kind: "npc"},
 		{verb: "list", label: "▤ broker"},
 		{verb: "look", arg: "glass", label: "▤ glass"},
 		{verb: "look", label: "look"},
@@ -1156,12 +1157,15 @@ func TestWSAffordancesExchangeFeatures(t *testing.T) {
 	}
 }
 
-// TestWSAffordancesTalkChip pins T10b: a peaceful NPC whose chartype
-// carries dialogue gets a `talk <name>` chip immediately after its
-// look chip — and ONLY that NPC: the dialogue-less npc, both hostile
-// npcs (even one carrying dialogue), and the player never do. The
-// chip is the plain §3.4 triple with the C9 kind, so web/app.js needs
-// no change (rebuildChips keeps any arg-bearing chip in row 1).
+// TestWSAffordancesTalkChip pins the kind-default chips: EVERY
+// peaceful npc gets exactly one `talk <name>` chip — the dialogue-less
+// helper and the quest-giver alike (the owner rule is kind-based, not
+// dialogue-based) — while a hostile gets ONLY its `clear <name>` chip
+// (never `look`, never `talk`, even when its chartype carries
+// dialogue) and the player keeps `look <name>`. One chip per
+// character: no duplicate look+action pairs remain. Each chip is the
+// plain §3.4 triple with the C9 kind, so web/app.js needs no change
+// (rebuildChips keeps any arg-bearing chip in row 1).
 func TestWSAffordancesTalkChip(t *testing.T) {
 	w := testWorld()
 	w.Chartypes = []content.Chartype{
@@ -1181,18 +1185,16 @@ func TestWSAffordancesTalkChip(t *testing.T) {
 	_, _, state := loginWS(t, conn, "alice", "secret")
 
 	// Characters in name order: a helper, a quest-giver, a raider, a
-	// road-tramp, bob — alice is the observer. The quest-giver's talk
-	// chip sits right after its look chip; the hostile WITH dialogue
-	// (raider) still gets no talk chip — kind gates first.
+	// road-tramp, bob — alice is the observer. Both npcs (dialogue or
+	// not) carry talk; both hostiles carry clear only — the hostile
+	// WITH dialogue (raider) still gets no talk/look chip — and bob
+	// keeps look.
 	want := []chip{
 		{verb: "go", arg: "south", label: "→ south"},
-		{verb: "look", arg: "a helper", label: "● a helper", kind: "npc"},
-		{verb: "look", arg: "a quest-giver", label: "● a quest-giver", kind: "npc"},
-		{verb: "talk", arg: "a quest-giver", label: "talk a quest-giver", kind: "npc"},
-		{verb: "look", arg: "a raider", label: "⚔ a raider", kind: "hostile"},
-		{verb: "clear", arg: "a raider", label: "clear a raider", kind: "hostile"},
-		{verb: "look", arg: "a road-tramp", label: "⚔ a road-tramp", kind: "hostile"},
-		{verb: "clear", arg: "a road-tramp", label: "clear a road-tramp", kind: "hostile"},
+		{verb: "talk", arg: "a helper", label: "● a helper", kind: "npc"},
+		{verb: "talk", arg: "a quest-giver", label: "● a quest-giver", kind: "npc"},
+		{verb: "clear", arg: "a raider", label: "⚔ a raider", kind: "hostile"},
+		{verb: "clear", arg: "a road-tramp", label: "⚔ a road-tramp", kind: "hostile"},
 		{verb: "look", arg: "bob", label: "@ bob", kind: "player"},
 		{verb: "look", label: "look"},
 		{verb: "inventory", label: "pack"},

@@ -8,14 +8,20 @@ import (
 
 // Item is one thing pushed to a session's Sink (§4.8): an event for
 // the transport to render with its observer view, a refusal line
-// (actor only, no seq — §4.6), or read-side response lines — a look
+// (actor only, no seq — §4.6), read-side response lines — a look
 // block, status line, help listing — for the actor only, also with no
-// seq (rendered by the handler via internal/render, never events).
-// Exactly one of the three is set.
+// seq (rendered by the handler via internal/render, never events) —
+// or the silent state-wake (StateOnly). Exactly one form is set.
 type Item struct {
 	Event   *event.Event
 	Refusal string
 	Lines   []string
+	// StateOnly is the silent §6.2 state-wake (task 142): no event,
+	// no refusal, no lines — nothing is written for it by either
+	// transport. It exists so a transport rechecks the observer's
+	// state frame after an HP-only change (passive regen emits no
+	// event to ride); it must never consume an input's prompt.
+	StateOnly bool
 }
 
 // Sink is the per-session FIFO out-channel (§4.5, §4.8). One Sink

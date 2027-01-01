@@ -361,3 +361,50 @@ func TestEmbeddedNameSpansAndChipColours(t *testing.T) {
 		}
 	}
 }
+
+// Task 141 (client half): the composer input is focused exactly once
+// per entry into the game view. Every entry path — account login,
+// guest, token-resume at load, re-login after expiry — funnels through
+// the welcome case → hideLogin() while the login card is still
+// visible, so hideLogin focuses #input only on that visible→hidden
+// transition; a reconnect welcome re-runs hideLogin with the card
+// already hidden and must not steal focus back from wherever the user
+// has clicked since. Static source pin: the embedded harness has no JS
+// runtime, so observability stops at the structure the browser
+// executes (focus() is a DOM side effect no Go test can observe).
+func TestEmbeddedAppJsFocusesInputOnEntry(t *testing.T) {
+	src, err := web.FS.ReadFile("app.js")
+	if err != nil {
+		t.Fatalf("read embedded app.js: %v", err)
+	}
+	code := string(src)
+
+	// The focus call sits inside hideLogin's body, guarded by the
+	// card-visibility transition (the probe that keeps reconnect
+	// welcomes quiet).
+	start := strings.Index(code, "function hideLogin")
+	if start < 0 {
+		t.Fatal("app.js missing function hideLogin")
+	}
+	end := strings.Index(code[start:], "\nfunction ")
+	if end < 0 {
+		t.Fatal("hideLogin end not found")
+	}
+	body := code[start : start+end]
+	if !strings.Contains(body, "!ui.loginCard.hidden") {
+		t.Errorf("hideLogin must probe the card's visible state before hiding (reconnect welcome must not refocus); body:\n%s", body)
+	}
+	if !strings.Contains(body, "if (entry) ui.input.focus()") {
+		t.Errorf("hideLogin must focus #input only on the visible→hidden entry transition; body:\n%s", body)
+	}
+
+	// Single funnel: exactly one call site, in the welcome case.
+	const call = "hideLogin();"
+	if n := strings.Count(code, call); n != 1 {
+		t.Fatalf("app.js has %d hideLogin() call sites, want exactly 1 (the welcome case)", n)
+	}
+	if i := strings.Index(code, call); !strings.Contains(code[max(0, i-300):i], `case "welcome":`) {
+		t.Errorf("hideLogin() call is not inside the welcome case; window:\n%s",
+			code[max(0, i-300):i])
+	}
+}

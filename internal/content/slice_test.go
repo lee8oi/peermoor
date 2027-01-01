@@ -219,13 +219,29 @@ func reachable(rooms map[string]Room, start, goal string) bool {
 	return false
 }
 
+// safeRooms is the owner's pest-free split (task 142): safe = no
+// hostile spawn home or schedule room. The eight pest rooms — spur,
+// cut, routing-table, next-hop, leak, cage-row, sticker-wall, rack —
+// stay unsafe (wantSafe below reports false for every room not
+// listed).
+var safeRooms = map[string]bool{
+	"exchange": true, "gate": true, "backbone": true, "loop": true,
+	"yard": true, "thread-garden": true, "lost-property-corner": true,
+	"blackhole": true, "patch-panel": true, "cold-aisle": true,
+	"pdu": true,
+}
+
 func TestSliceFlagsAndRealms(t *testing.T) {
 	w := loadWorld(t)
 
+	safeCount := 0
 	for _, r := range w.Rooms {
-		wantSafe := r.ID == "exchange" || r.ID == "gate"
+		wantSafe := safeRooms[r.ID]
 		if r.Flags.Safe != wantSafe {
-			t.Errorf("room %q: safe = %v, want %v (safe on exchange and gate only)", r.ID, r.Flags.Safe, wantSafe)
+			t.Errorf("room %q: safe = %v, want %v (pest-free rooms only)", r.ID, r.Flags.Safe, wantSafe)
+		}
+		if r.Flags.Safe {
+			safeCount++
 		}
 
 		inRealm := r.ID == "exchange" || r.ID == "gate"
@@ -244,6 +260,9 @@ func TestSliceFlagsAndRealms(t *testing.T) {
 				t.Errorf("room %q: kind = %q, want route or wild", r.ID, r.Kind)
 			}
 		}
+	}
+	if safeCount != len(safeRooms) {
+		t.Errorf("safe rooms = %d, want %d (the pest-free split)", safeCount, len(safeRooms))
 	}
 }
 

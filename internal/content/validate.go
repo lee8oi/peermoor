@@ -20,21 +20,24 @@ func (e ValidationError) Error() string {
 	return strings.Join(lines, "\n")
 }
 
-// Validate checks w against the thirteen §7.5 rules and returns every
-// error it finds, in rule order — never stopping at the first. It is
-// pure over *World: no I/O, so both Load and the builder command can
-// call it. An empty result means the world is valid; a world with any
-// error is refused (§7.5).
+// Validate checks w against the §7.5 rules and returns every error
+// it finds, in rule order — never stopping at the first. It is pure
+// over *World: no I/O, so both Load and the builder command can call
+// it. An empty result means the world is valid; a world with any
+// error is refused (§7.5). Rule 5's old safe-on-exchange/gate-only
+// restriction is superseded (owner 2027-01-01: safe = pest-free,
+// decided by content — the shipped split is pinned in slice_test),
+// so no flag-kind rule runs here.
 func Validate(w *World) []error {
 	if w == nil {
 		return []error{fmt.Errorf("world is nil")}
 	}
 	var errs []error
-	errs = append(errs, ruleGrammar(w)...)       // 1
-	errs = append(errs, ruleUniqueness(w)...)    // 2
-	errs = append(errs, ruleReferences(w)...)    // 3
-	errs = append(errs, ruleSymmetry(w)...)      // 4
-	errs = append(errs, ruleFlags(w)...)         // 5
+	errs = append(errs, ruleGrammar(w)...)    // 1
+	errs = append(errs, ruleUniqueness(w)...) // 2
+	errs = append(errs, ruleReferences(w)...) // 3
+	errs = append(errs, ruleSymmetry(w)...)   // 4
+	// rule 5 (safe flags) superseded — see the doc comment above.
 	errs = append(errs, ruleReachability(w)...)  // 6
 	errs = append(errs, ruleNumbers(w)...)       // 7
 	errs = append(errs, ruleTexture(w)...)       // 8
@@ -699,17 +702,6 @@ func ruleSymmetry(w *World) []error {
 					"room %q: exit %q to %q: no reverse exit %q back to %q with state %q",
 					rm.ID, e.Direction, e.Target, back, rm.ID, e.State))
 			}
-		}
-	}
-	return errs
-}
-
-// ruleFlags: safe only on exchange/gate (§7.5 rule 5).
-func ruleFlags(w *World) []error {
-	var errs []error
-	for _, rm := range w.Rooms {
-		if rm.Flags.Safe && rm.Kind != KindExchange && rm.Kind != KindGate {
-			errs = append(errs, fmt.Errorf("room %q: safe flag on kind %q", rm.ID, rm.Kind))
 		}
 	}
 	return errs
