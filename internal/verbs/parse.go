@@ -718,24 +718,30 @@ func namePrefixHit(low, name string) bool {
 // site by T09): arg (lowercased, commas removed — "commas ignored")
 // hits when it is a case-insensitive prefix of (a) the full display
 // name, (b) the name without a leading a/an/the, or (c) any
-// whitespace-separated word of the name. Shapes (a)+(b) are exactly
-// the §3.3 article-strip namePrefixHit; (c) tries the raw and
-// article-stripped arg alongside — ItemNameHit's word branch with the
-// slug branch dropped (C10: characters have no slug). Only ever
-// widens; the ambiguity list keeps the listed (article-carrying)
-// forms. An arg that is empty after the comma strip matches nothing
-// (never everything). Twin of the engine helper (handlers.go) — the
-// packages cannot share it (engine imports verbs).
+// whitespace-separated word of the name — with the name comma-stripped
+// on the same rule (both sides comma-ignored: `Dex, the creator`
+// matches as `Dex the creator`, so the identical full-name arg the
+// chips send resolves). Shapes (a)+(b) are exactly the §3.3
+// article-strip namePrefixHit; (c) tries the raw and article-stripped
+// arg alongside — ItemNameHit's word branch with the slug branch
+// dropped (C10: characters have no slug). Only ever widens; the
+// ambiguity list keeps the listed (article-carrying) forms. An arg
+// that is empty after the comma strip matches nothing (never
+// everything). Twin of the engine helper (handlers.go) — the packages
+// cannot share it (engine imports verbs).
 func charNameHit(arg, name string) bool {
 	low := strings.ToLower(strings.ReplaceAll(arg, ",", ""))
 	if low == "" {
 		return false
 	}
-	if namePrefixHit(low, name) {
+	// Name side comma-stripped on the same rule (T146): the full
+	// display name resolves from the identical full-name arg.
+	nname := strings.ReplaceAll(name, ",", "")
+	if namePrefixHit(low, nname) {
 		return true
 	}
 	nlow := strings.ToLower(stripArticle(low))
-	for _, w := range strings.Fields(name) {
+	for _, w := range strings.Fields(nname) {
 		lw := strings.ToLower(w)
 		if strings.HasPrefix(lw, low) || strings.HasPrefix(lw, nlow) {
 			return true

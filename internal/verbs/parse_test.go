@@ -1259,6 +1259,79 @@ func TestParseTargetC10ThreeWay(t *testing.T) {
 	}
 }
 
+// T146: commas in display names are separators on BOTH sides of
+// charNameHit — the chip's full-name arg (`Dex, the creator`) resolves
+// from the identical display name, short typed forms and the
+// ambiguity listing stay as they were, and a non-match still refuses.
+// The table rows ride the engine twin unchanged (engine
+// TestC10CharNameHit) — one rule, both packages.
+func TestParseFullNameCommaTarget(t *testing.T) {
+	const dex = "Dex, the creator"
+	res := fakeResolver{chars: []CharacterRef{
+		{ID: "c-dex", Name: dex},
+		{ID: "c-1", Name: "a cage hand"},
+		{ID: "c-2", Name: "the boss"},
+		{ID: "c-3", Name: "boss jones"},
+	}}
+
+	// Direct table — the twin proof (the engine package carries the
+	// same rows).
+	for _, tc := range []struct {
+		arg, name string
+		want      bool
+	}{
+		{dex, dex, true},        // the chip-click case: identical full name
+		{"dex", dex, true},      // short typed form, unchanged
+		{"DEX, THE", dex, true}, // CI, commas ignored on both sides
+		{"dex, the", dex, true}, // the comma rides the typed prefix too
+		{"creator", dex, true},  // any-word branch over the stripped name
+		{"De x", dex, false},    // shares no word/prefix — still refuses
+		{"dexter", dex, false},  // longer word is not a prefix hit
+	} {
+		if got := charNameHit(tc.arg, tc.name); got != tc.want {
+			t.Errorf("charNameHit(%q, %q) = %v, want %v", tc.arg, tc.name, got, tc.want)
+		}
+	}
+
+	// Parse end-to-end: the ArgTarget verbs resolve in the parser
+	// against the fixture — the full display name included.
+	for _, line := range []string{"attack " + dex, "clear " + dex} {
+		p, ref := mustParse(t, line, res)
+		if ref != nil {
+			t.Errorf("Parse(%q): unexpected refusal %q", line, ref.Text)
+			continue
+		}
+		if p.Target == nil || p.Target.Self || p.Target.Character.ID != "c-dex" {
+			t.Errorf("Parse(%q) target = %+v, want c-dex", line, p.Target)
+		}
+	}
+
+	// talk is ArgText: the full name rides Text verbatim (the engine
+	// handler resolves it on the same charNameHit — engine test), and
+	// the parse-side resolver rule resolves the phrase to Dex.
+	p, ref := mustParse(t, "talk "+dex, res)
+	if ref != nil || p.Verb.Name != "talk" || p.Text != dex {
+		t.Errorf("Parse(talk %q) = %+v, %v, want the text intact", dex, p, ref)
+	}
+	talk, ok := Default.Lookup("talk")
+	if !ok {
+		t.Fatal("Lookup(talk) failed")
+	}
+	tg, rref := resolveTarget(dex, talk, res)
+	if rref != nil || tg == nil || tg.Character.ID != "c-dex" {
+		t.Errorf("resolveTarget(%q, talk) = %+v, %v, want c-dex", dex, tg, rref)
+	}
+
+	// A non-match still refuses at parse (no false widening), and the
+	// short typed forms plus the ambiguity listing are unchanged.
+	wantRefusal(t, "attack De x", res, RefusalNoTarget)
+	if p, ref := mustParse(t, "attack dex", res); ref != nil ||
+		p.Target == nil || p.Target.Character.ID != "c-dex" {
+		t.Errorf("attack dex = %+v, %v, want c-dex", p, ref)
+	}
+	wantRefusal(t, "attack boss", res, "Which one: the boss, boss jones?")
+}
+
 // C6 (T09): `ask <npc> about <topic>` routes into `talk`'s handler —
 // not a third verb (two rows → 43). Only the shaped form routes;
 // bare or malformed `ask` stays on the unknown-command path, and the

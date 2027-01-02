@@ -45,8 +45,9 @@ const brokerLine = "The Exchange's broker. Buys brass tags. Does not fight."
 
 // TestC10CharNameHit tables the C10 three-way character match: the
 // any-word branch (unreachable via the name prefixes), the article
-// forms on both sides, comma ignoring, case-insensitivity, and the
-// non-hits (mid-word, wrong name, empty after the comma strip).
+// forms on both sides, comma ignoring on both sides (the full
+// display-name arg, T146), case-insensitivity, and the non-hits
+// (mid-word, wrong name, empty after the comma strip).
 func TestC10CharNameHit(t *testing.T) {
 	cases := []struct {
 		arg, name string
@@ -64,14 +65,23 @@ func TestC10CharNameHit(t *testing.T) {
 		{"cage hand", "a cage hand", true},
 		{"the cage hand", "a cage hand", true}, // arg article optional too
 		{"a", "a cage hand", true},             // raw prefix: every-a… as before
-		// CI + commas ignored (C10).
+		// CI + commas ignored (C10) — the NAME side comma-strips on
+		// the same rule (T146): the identical full-name arg (the
+		// chip payload) resolves; short forms and word hits ride
+		// unchanged.
 		{"BROKER", "the broker", true},
 		{"vic,", "victim", true},
 		{"broker,", "the broker", true},
+		{"Dex, the creator", "Dex, the creator", true},
+		{"dex", "Dex, the creator", true},
+		{"DEX, THE", "Dex, the creator", true},
+		{"creator", "Dex, the creator", true},
 		// Non-hits.
 		{"aisle", "a hot-aisle crawler", false}, // mid-word, not word-start
 		{"handy", "a cage hand", false},
 		{"alice", "a road-tramp", false},
+		{"De x", "Dex, the creator", false}, // shares no word/prefix
+		{"dexter", "Dex, the creator", false},
 		{"", "victim", false},
 		{",,", "victim", false},
 	}
